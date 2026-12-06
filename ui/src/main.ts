@@ -5,7 +5,7 @@ import type { AvatarState, Role, TalkMode, UiEvent } from "./protocol";
 
 const $ = <T extends HTMLElement | SVGElement>(id: string) => document.getElementById(id) as unknown as T;
 
-const avatar = new Avatar($<SVGSVGElement>("avatar"));
+const avatar = new Avatar($<HTMLCanvasElement>("avatar"));
 const statusEl = $<HTMLDivElement>("status");
 const transcriptEl = $<HTMLElement>("transcript");
 const shotEl = $<HTMLImageElement>("shot");

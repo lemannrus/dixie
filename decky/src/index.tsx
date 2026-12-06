@@ -60,13 +60,16 @@ function useSnapshot(s: DixieStore): Snapshot {
   return snap;
 }
 
+/** Portrait layers are served by the core (ui/public/avatar). */
+const AVATAR_ASSETS = "http://127.0.0.1:7777/avatar/";
+
 function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
-  const svgRef = useRef<SVGSVGElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const avatarRef = useRef<Avatar | null>(null);
 
   useEffect(() => {
-    if (!svgRef.current) return;
-    const avatar = new Avatar(svgRef.current);
+    if (!canvasRef.current) return;
+    const avatar = new Avatar(canvasRef.current, AVATAR_ASSETS);
     avatarRef.current = avatar;
     s.onLevel = (v) => avatar.setLevel(v);
     return () => {
@@ -79,10 +82,9 @@ function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
   useEffect(() => avatarRef.current?.setState(state), [state]);
 
   return (
-    <svg
-      ref={svgRef}
-      viewBox="0 0 200 200"
-      style={{ width: "150px", height: "150px", display: "block", margin: "0 auto", overflow: "visible" }}
+    <canvas
+      ref={canvasRef}
+      style={{ width: "100%", aspectRatio: "1", display: "block", borderRadius: "10px" }}
     />
   );
 }

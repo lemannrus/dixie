@@ -37,12 +37,11 @@ html, body {
 }
 
 #avatar {
-  width: min(56vw, 42vh, 280px);
-  height: auto;
-  overflow: visible;
+  width: min(64vw, 46vh, 320px);
+  aspect-ratio: 1;
+  border-radius: 14px;
+  display: block;
 }
-
-#avatar circle, #avatar ellipse { transition: fill 0.3s, stroke 0.3s; }
 
 .status {
   margin-top: 4px;
