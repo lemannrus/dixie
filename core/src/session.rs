@@ -171,6 +171,10 @@ impl Session {
                     self.mode = m;
                     self.mode_tx.send_replace(m);
                     self.emit(UiEvent::Mode { mode: m.as_str().into() });
+                    // A resumed session keeps its original realtimeInputConfig, so
+                    // switching auto -> ptt by resuming leaves server-side VAD on: the
+                    // turn then ends only on trailing silence, not on activityEnd.
+                    self.resume_handle = None;
                     return Ok(Flow::Reconnect);
                 }
                 Some(_) => {}
