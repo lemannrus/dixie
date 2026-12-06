@@ -1,0 +1,301 @@
+//! Orchestrator: mic -> Gemini -> speakers, tool calls, avatar state, reconnects.
+
+use crate::audio::AudioHandle;
+use crate::config::{Config, ScreenshotDelivery, TalkMode};
+use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOOL};
+use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
+use crate::screenshot;
+use anyhow::{bail, Result};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{broadcast, mpsc, watch};
+
+const SCREENSHOT_PROMPT: &str =
+    "Вот скриншот моего экрана. Ответь на мой последний вопрос, опираясь на него.";
+const ECHO_TAIL_MS: u64 = 400;
+
+enum Flow {
+    Continue,
+    Reconnect,
+}
+
+pub struct Session {
+    cfg: Arc<Config>,
+    audio: AudioHandle,
+    events: broadcast::Sender<UiEvent>,
+    state_tx: watch::Sender<AvatarState>,
+    commands: mpsc::Receiver<UiCommand>,
+    mic: mpsc::Receiver<Vec<i16>>,
+    state: AvatarState,
+    resume_handle: Option<String>,
+    ptt_down: bool,
+    turn_done: bool,
+    last_level: f32,
+}
+
+impl Session {
+    pub fn new(
+        cfg: Arc<Config>,
+        audio: AudioHandle,
+        events: broadcast::Sender<UiEvent>,
+        state_tx: watch::Sender<AvatarState>,
+        commands: mpsc::Receiver<UiCommand>,
+        mic: mpsc::Receiver<Vec<i16>>,
+    ) -> Self {
+        Self {
+            cfg,
+            audio,
+            events,
+            state_tx,
+            commands,
+            mic,
+            state: AvatarState::Connecting,
+            resume_handle: None,
+            ptt_down: false,
+            turn_done: true,
+            last_level: 0.0,
+        }
+    }
+
+    pub async fn run(mut self) {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            self.set_state(AvatarState::Connecting);
+            match LiveSession::connect(&self.cfg, self.resume_handle.as_deref()).await {
+                Ok(mut live) => {
+                    tracing::info!(
+                        "connected to {} ({})",
+                        self.cfg.model,
+                        if self.resume_handle.is_some() { "resumed" } else { "new session" }
+                    );
+                    backoff = Duration::from_secs(1);
+                    self.set_state(AvatarState::Idle);
+                    let result = self.drive(&mut live).await;
+                    live.close().await;
+                    self.reset_turn();
+                    match result {
+                        Ok(()) => continue, // goAway: reconnect right away with the resume handle
+                        Err(e) => self.report_error(format!("{e:#}")),
+                    }
+                }
+                Err(e) => {
+                    self.report_error(format!("{e:#}"));
+                    // A stale handle can itself be the reason; start fresh next time.
+                    self.resume_handle = None;
+                }
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(30));
+        }
+    }
+
+    /// Returns Ok(()) when the server asked us to reconnect (goAway).
+    async fn drive(&mut self, live: &mut LiveSession) -> Result<()> {
+        let mut tick = tokio::time::interval(Duration::from_millis(33));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        self.drain_mic();
+        // Commands queued while offline (PTT presses etc.) are stale.
+        while self.commands.try_recv().is_ok() {}
+
+        loop {
+            tokio::select! {
+                batch = live.next_events() => {
+                    let Some(events) = batch? else { bail!("Gemini closed the connection") };
+                    for ev in events {
+                        if let Flow::Reconnect = self.on_server_event(live, ev).await? {
+                            return Ok(());
+                        }
+                    }
+                }
+                Some(chunk) = self.mic.recv() => {
+                    if self.mic_open() {
+                        live.send(gemini::audio_chunk(&chunk)).await?;
+                    }
+                }
+                Some(cmd) = self.commands.recv() => self.on_command(live, cmd).await?,
+                _ = tick.tick() => self.on_tick(),
+            }
+        }
+    }
+
+    fn mic_open(&self) -> bool {
+        match self.cfg.mode {
+            TalkMode::PushToTalk => self.ptt_down,
+            TalkMode::Auto => !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)),
+        }
+    }
+
+    async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<()> {
+        match cmd {
+            UiCommand::Ptt { down } if self.cfg.mode == TalkMode::PushToTalk => {
+                if down && !self.ptt_down {
+                    self.ptt_down = true;
+                    self.audio.clear(); // barge-in
+                    live.send(gemini::activity_start()).await?;
+                    self.set_state(AvatarState::Listening);
+                } else if !down && self.ptt_down {
+                    self.ptt_down = false;
+                    live.send(gemini::activity_end()).await?;
+                    self.turn_done = false;
+                    self.set_state(AvatarState::Thinking);
+                }
+            }
+            UiCommand::Ptt { .. } => tracing::debug!("PTT ignored: DIXIE_MODE=auto"),
+            UiCommand::Text { text } => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return Ok(());
+                }
+                self.audio.clear();
+                self.emit(UiEvent::Transcript { role: Role::User, text: text.clone() });
+                self.emit(UiEvent::TurnEnd);
+                live.send(gemini::text_turn(&text)).await?;
+                self.turn_done = false;
+                self.set_state(AvatarState::Thinking);
+            }
+            UiCommand::Screenshot => {
+                // Manual: attach to context without starting a turn.
+                let prev = self.state;
+                self.set_state(AvatarState::Looking);
+                match self.capture().await {
+                    Ok(jpeg) => {
+                        live.send(gemini::image_turn(
+                            &jpeg,
+                            "Это скриншот моего экрана. Пока просто учти его, я сейчас спрошу.",
+                            false,
+                        ))
+                        .await?
+                    }
+                    Err(e) => self.report_error(format!("{e:#}")),
+                }
+                self.set_state(prev);
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_server_event(&mut self, live: &mut LiveSession, ev: ServerEvent) -> Result<Flow> {
+        match ev {
+            ServerEvent::SetupComplete | ServerEvent::GenerationComplete => {}
+            ServerEvent::Audio { pcm, rate } => {
+                self.audio.play(&pcm, rate);
+                self.set_state(AvatarState::Speaking);
+            }
+            ServerEvent::InputTranscript(text) => {
+                self.emit(UiEvent::Transcript { role: Role::User, text });
+                if self.state == AvatarState::Idle {
+                    self.set_state(AvatarState::Listening);
+                }
+            }
+            ServerEvent::OutputTranscript(text) | ServerEvent::Text(text) => {
+                self.emit(UiEvent::Transcript { role: Role::Dixie, text });
+            }
+            ServerEvent::Interrupted => {
+                self.audio.clear();
+                self.set_state(AvatarState::Listening);
+            }
+            ServerEvent::TurnComplete => {
+                self.turn_done = true;
+                self.emit(UiEvent::TurnEnd);
+                if !self.audio.is_playing() && !self.ptt_down {
+                    self.set_state(AvatarState::Idle);
+                }
+            }
+            ServerEvent::ToolCall(calls) => {
+                for call in calls {
+                    self.on_tool_call(live, call).await?;
+                }
+            }
+            ServerEvent::ToolCallCancellation(ids) => tracing::debug!("tool calls cancelled: {ids:?}"),
+            ServerEvent::GoAway(left) => {
+                tracing::info!("server goAway (time left {left}), reconnecting");
+                return Ok(Flow::Reconnect);
+            }
+            ServerEvent::ResumptionHandle(h) => self.resume_handle = Some(h),
+        }
+        Ok(Flow::Continue)
+    }
+
+    async fn on_tool_call(&mut self, live: &mut LiveSession, call: FunctionCall) -> Result<()> {
+        tracing::info!("tool call {} {}", call.name, call.args);
+        if call.name != SCREENSHOT_TOOL {
+            let resp = json!({ "error": format!("unknown tool {}", call.name) });
+            return live.send(gemini::tool_response(&call.id, &call.name, resp)).await;
+        }
+
+        self.set_state(AvatarState::Looking);
+        match self.capture().await {
+            Ok(jpeg) => match self.cfg.screenshot_delivery {
+                ScreenshotDelivery::ClientContent => {
+                    let resp = json!({ "result": "ok", "note": "Скриншот придёт следующим сообщением пользователя." });
+                    live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
+                    live.send(gemini::image_turn(&jpeg, SCREENSHOT_PROMPT, true)).await?;
+                }
+                ScreenshotDelivery::Realtime => {
+                    live.send(gemini::image_frame(&jpeg)).await?;
+                    let resp = json!({ "result": "ok", "note": "Скриншот отправлен как видеокадр." });
+                    live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
+                }
+            },
+            Err(e) => {
+                self.report_error(format!("{e:#}"));
+                let resp = json!({ "error": format!("Не удалось сделать скриншот: {e}") });
+                live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
+            }
+        }
+        // Audio captured while we were busy is stale.
+        self.drain_mic();
+        self.turn_done = false;
+        self.set_state(AvatarState::Thinking);
+        Ok(())
+    }
+
+    async fn capture(&mut self) -> Result<Vec<u8>> {
+        let cfg = self.cfg.clone();
+        let jpeg = tokio::task::spawn_blocking(move || screenshot::capture(&cfg)).await??;
+        tracing::info!("screenshot: {} KB", jpeg.len() / 1024);
+        self.emit(UiEvent::Screenshot { data: B64.encode(&jpeg) });
+        Ok(jpeg)
+    }
+
+    fn on_tick(&mut self) {
+        let level = self.audio.level();
+        if (level - self.last_level).abs() > 0.01 || (level < 0.01 && self.last_level >= 0.01) {
+            self.last_level = level;
+            self.emit(UiEvent::Level { value: level });
+        }
+        if self.state == AvatarState::Speaking && self.turn_done && !self.audio.is_playing() {
+            self.set_state(AvatarState::Idle);
+        }
+    }
+
+    fn drain_mic(&mut self) {
+        while self.mic.try_recv().is_ok() {}
+    }
+
+    fn reset_turn(&mut self) {
+        self.audio.clear();
+        self.ptt_down = false;
+        self.turn_done = true;
+    }
+
+    fn set_state(&mut self, state: AvatarState) {
+        if self.state != state {
+            self.state = state;
+            self.state_tx.send_replace(state);
+            self.emit(UiEvent::State { state });
+        }
+    }
+
+    fn report_error(&mut self, message: String) {
+        tracing::error!("{message}");
+        self.emit(UiEvent::Error { message });
+        self.set_state(AvatarState::Error);
+    }
+
+    fn emit(&self, ev: UiEvent) {
+        let _ = self.events.send(ev);
+    }
+}

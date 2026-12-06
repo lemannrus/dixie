@@ -1,0 +1,68 @@
+//! JSON messages between the core and UI clients (browser page, later Tauri / Decky).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarState {
+    Connecting,
+    Idle,
+    Listening,
+    Thinking,
+    Looking,
+    Speaking,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    Dixie,
+}
+
+/// Core -> UI.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiEvent {
+    Hello { mode: String, model: String },
+    State { state: AvatarState },
+    /// Output voice loudness 0..1, ~30 Hz while it changes. Drives the mouth.
+    Level { value: f32 },
+    /// Incremental transcript fragment; UI concatenates fragments until `turn_end`.
+    Transcript { role: Role, text: String },
+    TurnEnd,
+    /// Base64 JPEG of the screenshot just sent to Gemini.
+    Screenshot { data: String },
+    Error { message: String },
+}
+
+/// UI -> core.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiCommand {
+    Ptt { down: bool },
+    Text { text: String },
+    Screenshot,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_json_shape() {
+        let s = serde_json::to_string(&UiEvent::State { state: AvatarState::Speaking }).unwrap();
+        assert_eq!(s, r#"{"type":"state","state":"speaking"}"#);
+        let s = serde_json::to_string(&UiEvent::TurnEnd).unwrap();
+        assert_eq!(s, r#"{"type":"turn_end"}"#);
+    }
+
+    #[test]
+    fn command_parse() {
+        let c: UiCommand = serde_json::from_str(r#"{"type":"ptt","down":true}"#).unwrap();
+        assert!(matches!(c, UiCommand::Ptt { down: true }));
+        let c: UiCommand = serde_json::from_str(r#"{"type":"screenshot"}"#).unwrap();
+        assert!(matches!(c, UiCommand::Screenshot));
+    }
+}

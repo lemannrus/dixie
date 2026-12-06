@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Дикси</title>
+  </head>
+  <body>
+    <main id="app">
+      <section class="stage">
+        <svg id="avatar" viewBox="0 0 200 200" aria-label="Дикси"></svg>
+        <div id="status" class="status">подключаюсь…</div>
+      </section>
+      <img id="shot" class="shot" alt="последний скриншот" hidden />
+      <section id="transcript" class="transcript" aria-live="polite"></section>
+      <section class="controls">
+        <button id="ptt" class="ptt" hidden>Удерживай, чтобы говорить</button>
+        <div id="hint" class="hint" hidden>Просто говори — я слушаю</div>
+        <form id="text-form" class="text-form">
+          <input id="text" autocomplete="off" placeholder="…или напиши" />
+          <button type="submit" title="Отправить">➤</button>
+          <button type="button" id="shot-btn" title="Показать экран">📸</button>
+        </form>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,140 @@
+use anyhow::{bail, Context, Result};
+use std::{env, net::SocketAddr, path::PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TalkMode {
+    /// Gemini server-side VAD decides when the user starts/stops talking.
+    Auto,
+    /// Client sends explicit activityStart/activityEnd (hold-to-talk).
+    PushToTalk,
+}
+
+impl TalkMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TalkMode::Auto => "auto",
+            TalkMode::PushToTalk => "ptt",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenshotDelivery {
+    /// toolResponse first, then the image as a user `clientContent` turn.
+    ClientContent,
+    /// Image as a `realtimeInput.video` frame, then toolResponse.
+    Realtime,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub api_key: String,
+    pub model: String,
+    pub voice: Option<String>,
+    pub language_code: Option<String>,
+    pub system_prompt: String,
+    pub google_search: bool,
+    pub mode: TalkMode,
+    pub half_duplex: bool,
+    pub listen_addr: SocketAddr,
+    pub ui_dir: PathBuf,
+    pub screenshot_cmd: Option<String>,
+    pub screenshot_max_width: u32,
+    pub screenshot_delivery: ScreenshotDelivery,
+}
+
+pub const DEFAULT_MODEL: &str = "gemini-4-live";
+
+const DEFAULT_PROMPT: &str = "\
+Ты — Дикси, дружелюбный голосовой ИИ-компаньон геймера. Пользователь чаще всего играет \
+(например, на Steam Deck) и говорит с тобой голосом. Отвечай коротко и по делу, живым \
+разговорным языком, на языке пользователя (по умолчанию русский). Твой ответ озвучивается, \
+поэтому не используй списки, markdown, ссылки и эмодзи.\n\
+Когда пользователь просит посмотреть на экран, спрашивает куда идти, что делать дальше, \
+что это за предмет или враг, или застрял — вызови инструмент take_screenshot и отвечай, \
+опираясь на скриншот. Если по скриншоту непонятно — честно скажи и задай уточняющий вопрос. \
+Не выдумывай факты об игре; если нужно, воспользуйся поиском.\n\
+По умолчанию давай подсказку без лишних спойлеров. Если пользователь просит сказать прямо — говори прямо.";
+
+fn var(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn flag(name: &str, default: bool) -> Result<bool> {
+    match var(name).map(|s| s.to_lowercase()).as_deref() {
+        None => Ok(default),
+        Some("1" | "true" | "yes" | "on") => Ok(true),
+        Some("0" | "false" | "no" | "off") => Ok(false),
+        Some(other) => bail!("{name}: expected true/false, got `{other}`"),
+    }
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self> {
+        let api_key = var("GEMINI_API_KEY")
+            .context("GEMINI_API_KEY is not set (copy .env.example to .env and fill it in)")?;
+
+        let mode = match var("DIXIE_MODE").map(|s| s.to_lowercase()).as_deref() {
+            None | Some("auto") => TalkMode::Auto,
+            Some("ptt" | "push-to-talk") => TalkMode::PushToTalk,
+            Some(other) => bail!("DIXIE_MODE: expected auto|ptt, got `{other}`"),
+        };
+
+        let screenshot_delivery =
+            match var("DIXIE_SCREENSHOT_DELIVERY").map(|s| s.to_lowercase()).as_deref() {
+                None | Some("client_content") => ScreenshotDelivery::ClientContent,
+                Some("realtime") => ScreenshotDelivery::Realtime,
+                Some(other) => {
+                    bail!("DIXIE_SCREENSHOT_DELIVERY: expected client_content|realtime, got `{other}`")
+                }
+            };
+
+        let listen_addr = var("DIXIE_ADDR")
+            .unwrap_or_else(|| "127.0.0.1:7777".into())
+            .parse()
+            .context("DIXIE_ADDR must look like 127.0.0.1:7777")?;
+
+        let screenshot_max_width = match var("DIXIE_SCREENSHOT_MAX_WIDTH") {
+            Some(s) => s.parse().context("DIXIE_SCREENSHOT_MAX_WIDTH must be a number")?,
+            None => 1280,
+        };
+
+        Ok(Self {
+            api_key,
+            model: var("DIXIE_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
+            voice: var("DIXIE_VOICE"),
+            language_code: var("DIXIE_LANGUAGE"),
+            system_prompt: var("DIXIE_SYSTEM_PROMPT").unwrap_or_else(|| DEFAULT_PROMPT.into()),
+            google_search: flag("DIXIE_GOOGLE_SEARCH", true)?,
+            mode,
+            half_duplex: flag("DIXIE_HALF_DUPLEX", true)?,
+            listen_addr,
+            ui_dir: var("DIXIE_UI_DIR").unwrap_or_else(|| "ui/dist".into()).into(),
+            screenshot_cmd: var("DIXIE_SCREENSHOT_CMD"),
+            screenshot_max_width,
+            screenshot_delivery,
+        })
+    }
+}
+
+#[cfg(test)]
+pub fn test_config() -> Config {
+    Config {
+        api_key: "test".into(),
+        model: DEFAULT_MODEL.into(),
+        voice: None,
+        language_code: None,
+        system_prompt: "prompt".into(),
+        google_search: true,
+        mode: TalkMode::Auto,
+        half_duplex: true,
+        listen_addr: "127.0.0.1:7777".parse().unwrap(),
+        ui_dir: "ui/dist".into(),
+        screenshot_cmd: None,
+        screenshot_max_width: 1280,
+        screenshot_delivery: ScreenshotDelivery::ClientContent,
+    }
+}
