@@ -28,4 +28,5 @@ export type UiCommand =
   | { type: "text"; text: string }
   | { type: "screenshot" }
   | { type: "set_mode"; mode: TalkMode }
+  | { type: "set_ptt_button"; button: "L4" | "R4" | "L5" | "R5" }
   | { type: "log"; message: string };

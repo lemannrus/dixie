@@ -2,6 +2,7 @@ mod audio;
 mod config;
 mod gemini;
 mod protocol;
+mod ptt_hid;
 mod resample;
 mod screenshot;
 mod server;
@@ -39,6 +40,8 @@ async fn main() -> Result<()> {
     let (state_tx, state_rx) = watch::channel(protocol::AvatarState::Connecting);
     let (cmd_tx, cmd_rx) = mpsc::channel(32);
     let (mode_tx, mode_rx) = watch::channel(cfg.mode);
+    let ptt_selection = ptt_hid::PttSelection::new(cfg.ptt_button);
+    ptt_hid::spawn(ptt_selection.clone(), cmd_tx.clone());
 
     let hub = server::Hub {
         events: events.clone(),
@@ -48,7 +51,7 @@ async fn main() -> Result<()> {
         model: cfg.model.clone(),
     };
     let server = tokio::spawn(server::serve(cfg.listen_addr, cfg.ui_dir.clone(), hub));
-    let session = session::Session::new(cfg, audio, events, state_tx, mode_tx, cmd_rx, mic_rx);
+    let session = session::Session::new(cfg, audio, events, state_tx, mode_tx, ptt_selection, cmd_rx, mic_rx);
 
     tokio::select! {
         res = server => res??,

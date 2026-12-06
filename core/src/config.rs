@@ -45,6 +45,7 @@ pub struct Config {
     /// Initial talk mode; UIs can switch it at runtime.
     pub mode: TalkMode,
     pub half_duplex: bool,
+    pub ptt_button: crate::ptt_hid::PttButton,
     pub listen_addr: SocketAddr,
     pub ui_dir: PathBuf,
     pub screenshot_cmd: Option<String>,
@@ -120,6 +121,11 @@ impl Config {
             google_search: flag("DIXIE_GOOGLE_SEARCH", true)?,
             mode,
             half_duplex: flag("DIXIE_HALF_DUPLEX", true)?,
+            ptt_button: match var("DIXIE_PTT_BUTTON") {
+                None => crate::ptt_hid::PttButton::L4,
+                Some(s) => crate::ptt_hid::PttButton::parse(&s)
+                    .with_context(|| format!("DIXIE_PTT_BUTTON: expected L4|R4|L5|R5, got `{s}`"))?,
+            },
             listen_addr,
             ui_dir: var("DIXIE_UI_DIR").unwrap_or_else(|| "ui/dist".into()).into(),
             screenshot_cmd: var("DIXIE_SCREENSHOT_CMD"),
@@ -140,6 +146,7 @@ pub fn test_config() -> Config {
         google_search: true,
         mode: TalkMode::Auto,
         half_duplex: true,
+        ptt_button: crate::ptt_hid::PttButton::L4,
         listen_addr: "127.0.0.1:7777".parse().unwrap(),
         ui_dir: "ui/dist".into(),
         screenshot_cmd: None,

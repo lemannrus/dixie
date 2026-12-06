@@ -1,4 +1,5 @@
 import type { AvatarState, Role, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
+import type { PttButton } from "./buttons";
 
 export const CORE_URL = "ws://127.0.0.1:7777/ws";
 const MAX_LINES = 6;
@@ -33,6 +34,7 @@ export class DixieStore {
   onLevel: ((v: number) => void) | null = null;
   /** Mode the core should be in; re-applied on every (re)connect. */
   desiredMode: TalkMode;
+  desiredButton: PttButton;
 
   snap: Snapshot = {
     connected: false,
@@ -43,8 +45,9 @@ export class DixieStore {
     error: null,
   };
 
-  constructor(desiredMode: TalkMode) {
+  constructor(desiredMode: TalkMode, desiredButton: PttButton) {
     this.desiredMode = desiredMode;
+    this.desiredButton = desiredButton;
     this.open();
   }
 
@@ -59,6 +62,11 @@ export class DixieStore {
     } else if (cmd.type === "log" && this.pendingLogs.length < 50) {
       this.pendingLogs.push(cmd); // diagnostics from before the core was reachable
     }
+  }
+
+  setButton(button: PttButton): void {
+    this.desiredButton = button;
+    this.send({ type: "set_ptt_button", button });
   }
 
   setMode(mode: TalkMode): void {
@@ -118,6 +126,7 @@ export class DixieStore {
     switch (ev.type) {
       case "hello":
         this.update({ mode: ev.mode });
+        this.send({ type: "set_ptt_button", button: this.desiredButton });
         if (ev.mode !== this.desiredMode) this.send({ type: "set_mode", mode: this.desiredMode });
         break;
       case "mode":

@@ -4,6 +4,7 @@ use crate::audio::AudioHandle;
 use crate::config::{Config, ScreenshotDelivery, TalkMode};
 use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOOL};
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
+use crate::ptt_hid::{PttButton, PttSelection};
 use crate::screenshot;
 use anyhow::{bail, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -15,6 +16,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 const SCREENSHOT_PROMPT: &str =
     "Вот скриншот моего экрана. Ответь на мой последний вопрос, опираясь на него.";
 const ECHO_TAIL_MS: u64 = 400;
+/// Gemini drops sessions after ~60 s without client messages (close 1008).
+const KEEPALIVE: Duration = Duration::from_secs(20);
 
 enum Flow {
     Continue,
@@ -27,8 +30,10 @@ pub struct Session {
     events: broadcast::Sender<UiEvent>,
     state_tx: watch::Sender<AvatarState>,
     mode_tx: watch::Sender<TalkMode>,
+    ptt_selection: PttSelection,
     commands: mpsc::Receiver<UiCommand>,
     mic: mpsc::Receiver<Vec<i16>>,
+    last_sent: std::time::Instant,
     state: AvatarState,
     mode: TalkMode,
     resume_handle: Option<String>,
@@ -44,10 +49,13 @@ impl Session {
         events: broadcast::Sender<UiEvent>,
         state_tx: watch::Sender<AvatarState>,
         mode_tx: watch::Sender<TalkMode>,
+        ptt_selection: PttSelection,
         commands: mpsc::Receiver<UiCommand>,
         mic: mpsc::Receiver<Vec<i16>>,
     ) -> Self {
         Self {
+            ptt_selection,
+            last_sent: std::time::Instant::now(),
             mode: cfg.mode,
             mode_tx,
             cfg,
@@ -118,6 +126,7 @@ impl Session {
                 Some(chunk) = self.mic.recv() => {
                     if self.mic_open() {
                         live.send(gemini::audio_chunk(&chunk)).await?;
+                        self.last_sent = std::time::Instant::now();
                     }
                 }
                 Some(cmd) = self.commands.recv() => {
@@ -125,7 +134,14 @@ impl Session {
                         return Ok(());
                     }
                 }
-                _ = tick.tick() => self.on_tick(),
+                _ = tick.tick() => {
+                    self.on_tick();
+                    if self.last_sent.elapsed() > KEEPALIVE {
+                        // 20 ms of silence keeps an idle (push-to-talk) session alive.
+                        live.send(gemini::audio_chunk(&[0i16; 320])).await?;
+                        self.last_sent = std::time::Instant::now();
+                    }
+                }
             }
         }
     }
@@ -151,6 +167,13 @@ impl Session {
                 None => tracing::warn!("unknown mode `{mode}`"),
             },
             UiCommand::Log { message } => tracing::info!("[ui] {message}"),
+            UiCommand::SetPttButton { button } => match PttButton::parse(&button) {
+                Some(b) => {
+                    tracing::info!("PTT button -> {b:?}");
+                    self.ptt_selection.set(b);
+                }
+                None => tracing::warn!("unknown PTT button `{button}`"),
+            },
             UiCommand::Ptt { down } if self.mode == TalkMode::PushToTalk => {
                 tracing::info!("PTT {}", if down { "down" } else { "up" });
                 if down && !self.ptt_down {

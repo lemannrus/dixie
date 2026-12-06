@@ -47,6 +47,8 @@ pub enum UiCommand {
     Screenshot,
     /// "auto" | "ptt". Reconnects the Gemini session with the new turn-taking config.
     SetMode { mode: String },
+    /// "L4" | "R4" | "L5" | "R5": back grip used for hardware push-to-talk.
+    SetPttButton { button: String },
     /// Diagnostics from a UI client, written to the core log.
     Log { message: String },
 }

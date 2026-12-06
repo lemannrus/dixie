@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
 import type { AvatarState, TalkMode } from "./shared/protocol";
 import { DixieStore, Snapshot } from "./store";
-import { PTT_BUTTONS, PttButton, watchButton } from "./buttons";
+import { PTT_BUTTONS, PttButton } from "./buttons";
 
 const STATUS: Record<AvatarState, string> = {
   connecting: "подключаюсь…",
@@ -32,7 +32,7 @@ const settings = {
   },
   get button(): PttButton {
     const b = localStorage.getItem("dixie.button") as PttButton | null;
-    return b && b in PTT_BUTTONS ? b : "L4";
+    return b && PTT_BUTTONS.includes(b) ? b : "L4";
   },
   set button(v: PttButton) {
     localStorage.setItem("dixie.button", v);
@@ -149,11 +149,12 @@ function Content({ s }: { s: DixieStore }) {
           <PanelSectionRow>
             <DropdownItem
               label="Кнопка"
-              rgOptions={(Object.keys(PTT_BUTTONS) as PttButton[]).map((b) => ({ data: b, label: b }))}
+              rgOptions={PTT_BUTTONS.map((b) => ({ data: b, label: b }))}
               selectedOption={button}
               onChange={(o) => {
                 settings.button = o.data as PttButton;
                 setButton(o.data as PttButton);
+                s.setButton(o.data as PttButton);
               }}
             />
           </PanelSectionRow>
@@ -175,15 +176,8 @@ function DixieIcon() {
 }
 
 export default definePlugin(() => {
-  store = new DixieStore(settings.mode);
+  store = new DixieStore(settings.mode, settings.button);
   const s = store;
-  const unwatch = watchButton(
-    () => settings.button,
-    (down) => {
-      if (s.snap.mode === "ptt") s.send({ type: "ptt", down });
-    },
-    (message) => s.send({ type: "log", message }),
-  );
   s.send({ type: "log", message: "plugin loaded" });
 
   return {
@@ -192,7 +186,6 @@ export default definePlugin(() => {
     content: <Content s={s} />,
     icon: <DixieIcon />,
     onDismount() {
-      unwatch();
       s.dispose();
       store = null;
     },
