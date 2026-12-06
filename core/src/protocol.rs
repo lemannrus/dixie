@@ -26,6 +26,7 @@ pub enum Role {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
     Hello { mode: String, model: String },
+    Mode { mode: String },
     State { state: AvatarState },
     /// Output voice loudness 0..1, ~30 Hz while it changes. Drives the mouth.
     Level { value: f32 },
@@ -44,6 +45,8 @@ pub enum UiCommand {
     Ptt { down: bool },
     Text { text: String },
     Screenshot,
+    /// "auto" | "ptt". Reconnects the Gemini session with the new turn-taking config.
+    SetMode { mode: String },
 }
 
 #[cfg(test)]

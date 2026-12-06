@@ -1,0 +1,32 @@
+{
+  "name": "dixie-decky",
+  "version": "0.1.0",
+  "description": "Dixie voice assistant panel for Decky Loader",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "sync": "mkdir -p src/shared && cp ../ui/src/avatar.ts ../ui/src/protocol.ts src/shared/",
+    "build": "pnpm run sync && rollup -c",
+    "watch": "pnpm run sync && rollup -c -w"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "ignoreMissing": [
+        "react",
+        "react-dom"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^5.0.4",
+    "@types/react": "19.1.1",
+    "@types/react-dom": "19.1.1",
+    "rollup": "^4.70.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@decky/api": "^1.2.0",
+    "tslib": "^2.9.1"
+  }
+}

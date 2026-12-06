@@ -44,13 +44,13 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    pub async fn connect(cfg: &Config, resume: Option<&str>) -> Result<Self> {
+    pub async fn connect(cfg: &Config, mode: TalkMode, resume: Option<&str>) -> Result<Self> {
         let url = format!("{ENDPOINT}?key={}", cfg.api_key);
         let (ws, _) = connect_async(url.as_str())
             .await
             .context("cannot open WebSocket to Gemini Live")?;
         let mut session = Self { ws };
-        session.send(setup_message(cfg, resume)).await?;
+        session.send(setup_message(cfg, mode, resume)).await?;
 
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
@@ -116,7 +116,7 @@ fn screenshot_declaration() -> Value {
     })
 }
 
-pub fn setup_message(cfg: &Config, resume: Option<&str>) -> Value {
+pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>) -> Value {
     let mut speech = serde_json::Map::new();
     if let Some(voice) = &cfg.voice {
         speech.insert(
@@ -158,7 +158,7 @@ pub fn setup_message(cfg: &Config, resume: Option<&str>) -> Value {
             None => json!({}),
         },
     });
-    if cfg.mode == TalkMode::PushToTalk {
+    if mode == TalkMode::PushToTalk {
         setup["realtimeInputConfig"] = json!({ "automaticActivityDetection": { "disabled": true } });
     }
     json!({ "setup": setup })
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn setup_auto_mode() {
-        let m = setup_message(&test_config(), None);
+        let m = setup_message(&test_config(), TalkMode::Auto, None);
         let s = &m["setup"];
         assert_eq!(s["model"], "models/gemini-4-live");
         assert_eq!(s["generationConfig"]["responseModalities"][0], "AUDIO");
@@ -315,10 +315,9 @@ mod tests {
     #[test]
     fn setup_ptt_voice_resume() {
         let mut cfg = test_config();
-        cfg.mode = TalkMode::PushToTalk;
         cfg.voice = Some("Kore".into());
         cfg.google_search = false;
-        let m = setup_message(&cfg, Some("h1"));
+        let m = setup_message(&cfg, TalkMode::PushToTalk, Some("h1"));
         let s = &m["setup"];
         assert_eq!(s["realtimeInputConfig"]["automaticActivityDetection"]["disabled"], true);
         assert_eq!(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore");

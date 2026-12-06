@@ -26,9 +26,11 @@ pub struct Session {
     audio: AudioHandle,
     events: broadcast::Sender<UiEvent>,
     state_tx: watch::Sender<AvatarState>,
+    mode_tx: watch::Sender<TalkMode>,
     commands: mpsc::Receiver<UiCommand>,
     mic: mpsc::Receiver<Vec<i16>>,
     state: AvatarState,
+    mode: TalkMode,
     resume_handle: Option<String>,
     ptt_down: bool,
     turn_done: bool,
@@ -41,10 +43,13 @@ impl Session {
         audio: AudioHandle,
         events: broadcast::Sender<UiEvent>,
         state_tx: watch::Sender<AvatarState>,
+        mode_tx: watch::Sender<TalkMode>,
         commands: mpsc::Receiver<UiCommand>,
         mic: mpsc::Receiver<Vec<i16>>,
     ) -> Self {
         Self {
+            mode: cfg.mode,
+            mode_tx,
             cfg,
             audio,
             events,
@@ -63,12 +68,13 @@ impl Session {
         let mut backoff = Duration::from_secs(1);
         loop {
             self.set_state(AvatarState::Connecting);
-            match LiveSession::connect(&self.cfg, self.resume_handle.as_deref()).await {
+            match LiveSession::connect(&self.cfg, self.mode, self.resume_handle.as_deref()).await {
                 Ok(mut live) => {
                     tracing::info!(
-                        "connected to {} ({})",
+                        "connected to {} ({}, mode={})",
                         self.cfg.model,
-                        if self.resume_handle.is_some() { "resumed" } else { "new session" }
+                        if self.resume_handle.is_some() { "resumed" } else { "new session" },
+                        self.mode.as_str()
                     );
                     backoff = Duration::from_secs(1);
                     self.set_state(AvatarState::Idle);
@@ -91,7 +97,7 @@ impl Session {
         }
     }
 
-    /// Returns Ok(()) when the server asked us to reconnect (goAway).
+    /// Returns Ok(()) when a reconnect is wanted (server goAway or talk-mode change).
     async fn drive(&mut self, live: &mut LiveSession) -> Result<()> {
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -114,22 +120,37 @@ impl Session {
                         live.send(gemini::audio_chunk(&chunk)).await?;
                     }
                 }
-                Some(cmd) = self.commands.recv() => self.on_command(live, cmd).await?,
+                Some(cmd) = self.commands.recv() => {
+                    if let Flow::Reconnect = self.on_command(live, cmd).await? {
+                        return Ok(());
+                    }
+                }
                 _ = tick.tick() => self.on_tick(),
             }
         }
     }
 
     fn mic_open(&self) -> bool {
-        match self.cfg.mode {
+        match self.mode {
             TalkMode::PushToTalk => self.ptt_down,
             TalkMode::Auto => !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)),
         }
     }
 
-    async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<()> {
+    async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<Flow> {
         match cmd {
-            UiCommand::Ptt { down } if self.cfg.mode == TalkMode::PushToTalk => {
+            UiCommand::SetMode { mode } => match TalkMode::parse(&mode) {
+                Some(m) if m != self.mode => {
+                    tracing::info!("talk mode -> {}", m.as_str());
+                    self.mode = m;
+                    self.mode_tx.send_replace(m);
+                    self.emit(UiEvent::Mode { mode: m.as_str().into() });
+                    return Ok(Flow::Reconnect);
+                }
+                Some(_) => {}
+                None => tracing::warn!("unknown mode `{mode}`"),
+            },
+            UiCommand::Ptt { down } if self.mode == TalkMode::PushToTalk => {
                 if down && !self.ptt_down {
                     self.ptt_down = true;
                     self.audio.clear(); // barge-in
@@ -146,7 +167,7 @@ impl Session {
             UiCommand::Text { text } => {
                 let text = text.trim().to_owned();
                 if text.is_empty() {
-                    return Ok(());
+                    return Ok(Flow::Continue);
                 }
                 self.audio.clear();
                 self.emit(UiEvent::Transcript { role: Role::User, text: text.clone() });
@@ -173,7 +194,7 @@ impl Session {
                 self.set_state(prev);
             }
         }
-        Ok(())
+        Ok(Flow::Continue)
     }
 
     async fn on_server_event(&mut self, live: &mut LiveSession, ev: ServerEvent) -> Result<Flow> {

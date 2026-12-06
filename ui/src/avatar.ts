@@ -46,6 +46,7 @@ export class Avatar {
   private readonly aura: SVGCircleElement;
   private readonly auraGlow: SVGCircleElement;
   private lastFrame = 0;
+  private raf = 0;
   private readonly antennaBall: SVGCircleElement;
   private readonly eyes: SVGEllipseElement[];
   private readonly mouthPath: SVGPathElement;
@@ -78,7 +79,13 @@ export class Avatar {
     this.dots = [0, 1, 2].map(() => el("circle", { r: 5, opacity: 0 }, svg));
     this.flash = el("circle", { cx: 100, cy: 104, r: 96, fill: "#fff", opacity: 0 }, svg);
 
-    requestAnimationFrame(this.frame);
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Stop animating (call when the host view unmounts). */
+  destroy(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = -1;
   }
 
   setState(state: AvatarState): void {
@@ -95,7 +102,8 @@ export class Avatar {
   }
 
   private frame = (now: number): void => {
-    requestAnimationFrame(this.frame);
+    if (this.raf === -1) return;
+    this.raf = requestAnimationFrame(this.frame);
     if (now - this.lastFrame < 1000 / FPS) return;
     this.lastFrame = now;
     const t = now / 1000;

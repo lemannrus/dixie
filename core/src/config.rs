@@ -16,6 +16,14 @@ impl TalkMode {
             TalkMode::PushToTalk => "ptt",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "auto" => Some(TalkMode::Auto),
+            "ptt" | "push-to-talk" => Some(TalkMode::PushToTalk),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +42,7 @@ pub struct Config {
     pub language_code: Option<String>,
     pub system_prompt: String,
     pub google_search: bool,
+    /// Initial talk mode; UIs can switch it at runtime.
     pub mode: TalkMode,
     pub half_duplex: bool,
     pub listen_addr: SocketAddr,
@@ -77,10 +86,10 @@ impl Config {
         let api_key = var("GEMINI_API_KEY")
             .context("GEMINI_API_KEY is not set (copy .env.example to .env and fill it in)")?;
 
-        let mode = match var("DIXIE_MODE").map(|s| s.to_lowercase()).as_deref() {
-            None | Some("auto") => TalkMode::Auto,
-            Some("ptt" | "push-to-talk") => TalkMode::PushToTalk,
-            Some(other) => bail!("DIXIE_MODE: expected auto|ptt, got `{other}`"),
+        let mode = match var("DIXIE_MODE") {
+            None => TalkMode::Auto,
+            Some(s) => TalkMode::parse(&s)
+                .with_context(|| format!("DIXIE_MODE: expected auto|ptt, got `{s}`"))?,
         };
 
         let screenshot_delivery =

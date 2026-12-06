@@ -38,18 +38,17 @@ async fn main() -> Result<()> {
     let (events, _) = broadcast::channel(512);
     let (state_tx, state_rx) = watch::channel(protocol::AvatarState::Connecting);
     let (cmd_tx, cmd_rx) = mpsc::channel(32);
+    let (mode_tx, mode_rx) = watch::channel(cfg.mode);
 
     let hub = server::Hub {
         events: events.clone(),
         state: state_rx,
         commands: cmd_tx,
-        hello: protocol::UiEvent::Hello {
-            mode: cfg.mode.as_str().into(),
-            model: cfg.model.clone(),
-        },
+        mode: mode_rx,
+        model: cfg.model.clone(),
     };
     let server = tokio::spawn(server::serve(cfg.listen_addr, cfg.ui_dir.clone(), hub));
-    let session = session::Session::new(cfg, audio, events, state_tx, cmd_rx, mic_rx);
+    let session = session::Session::new(cfg, audio, events, state_tx, mode_tx, cmd_rx, mic_rx);
 
     tokio::select! {
         res = server => res??,

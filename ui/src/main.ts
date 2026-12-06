@@ -1,7 +1,7 @@
 import "./style.css";
 import { Avatar } from "./avatar";
 import { Connection } from "./connection";
-import type { AvatarState, Role, UiEvent } from "./protocol";
+import type { AvatarState, Role, TalkMode, UiEvent } from "./protocol";
 
 const $ = <T extends HTMLElement | SVGElement>(id: string) => document.getElementById(id) as unknown as T;
 
@@ -49,12 +49,19 @@ function systemLine(text: string): void {
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
+function showMode(mode: TalkMode): void {
+  pttBtn.hidden = mode !== "ptt";
+  hintEl.hidden = mode === "ptt";
+}
+
 function onEvent(ev: UiEvent): void {
   switch (ev.type) {
     case "hello":
-      pttBtn.hidden = ev.mode !== "ptt";
-      hintEl.hidden = ev.mode === "ptt";
       document.title = `Дикси · ${ev.model}`;
+      showMode(ev.mode);
+      break;
+    case "mode":
+      showMode(ev.mode);
       break;
     case "state":
       avatar.setState(ev.state);

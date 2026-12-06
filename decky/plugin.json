@@ -1,0 +1,11 @@
+{
+  "name": "Dixie",
+  "author": "lemannrus",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["assistant", "voice", "ai"],
+    "description": "Голосовой ИИ-компаньон Дикси: аватар в Quick Access и push-to-talk на задних кнопках.",
+    "image": "https://opengraph.githubassets.com/1/lemannrus/dixie"
+  }
+}

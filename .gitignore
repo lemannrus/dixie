@@ -4,3 +4,5 @@ ui/dist/
 .env
 .DS_Store
 /dist
+decky/dist/
+decky/src/shared/

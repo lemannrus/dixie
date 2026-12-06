@@ -11,8 +11,11 @@ export type AvatarState =
 
 export type Role = "user" | "dixie";
 
+export type TalkMode = "auto" | "ptt";
+
 export type UiEvent =
-  | { type: "hello"; mode: "auto" | "ptt"; model: string }
+  | { type: "hello"; mode: TalkMode; model: string }
+  | { type: "mode"; mode: TalkMode }
   | { type: "state"; state: AvatarState }
   | { type: "level"; value: number }
   | { type: "transcript"; role: Role; text: string }
@@ -23,4 +26,5 @@ export type UiEvent =
 export type UiCommand =
   | { type: "ptt"; down: boolean }
   | { type: "text"; text: string }
-  | { type: "screenshot" };
+  | { type: "screenshot" }
+  | { type: "set_mode"; mode: TalkMode };
