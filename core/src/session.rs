@@ -109,6 +109,8 @@ impl Session {
     async fn drive(&mut self, live: &mut LiveSession) -> Result<()> {
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Mic is open all the time only in auto mode; in PTT mode only while held.
+        self.audio.set_mic(self.mode == TalkMode::Auto);
         self.drain_mic();
         // Commands queued while offline (PTT presses etc.) are stale.
         while self.commands.try_recv().is_ok() {}
@@ -178,12 +180,14 @@ impl Session {
                 tracing::info!("PTT {}", if down { "down" } else { "up" });
                 if down && !self.ptt_down {
                     self.ptt_down = true;
+                    self.audio.set_mic(true);
                     self.audio.clear(); // barge-in
                     live.send(gemini::activity_start()).await?;
                     self.set_state(AvatarState::Listening);
                 } else if !down && self.ptt_down {
                     self.ptt_down = false;
                     live.send(gemini::activity_end()).await?;
+                    self.audio.set_mic(false);
                     self.turn_done = false;
                     self.set_state(AvatarState::Thinking);
                 }
@@ -307,6 +311,7 @@ impl Session {
     }
 
     fn on_tick(&mut self) {
+        self.audio.maintain();
         let level = self.audio.level();
         if (level - self.last_level).abs() > 0.01 || (level < 0.01 && self.last_level >= 0.01) {
             self.last_level = level;
