@@ -58,13 +58,22 @@ macOS: терминалу нужны права на **Микрофон** и **�
 3. На Deck: `tar xzf dixie-deck.tar.gz && ~/dixie/run.sh` (первый запуск создаст `~/dixie/.env`, вписать ключ, запустить снова)
 4. Открыть http://127.0.0.1:7777 в браузере на Deck
 
-### Режимы
+5. Фоновый сервис (работает в Desktop и Gaming Mode, стартует сам): `~/dixie/install-service.sh`
+6. Плагин Decky (нужен [Decky Loader](https://decky.xyz)), один раз с паролем: `ssh -t deck@<IP> 'sudo ~/dixie/install-plugin.sh'`
 
-- **Desktop Mode:** работает как есть. Скриншот через `spectacle`, UI в браузере.
-- **Gaming Mode:** пока не проверено, нужно на железе:
-  - скриншот через PipeWire-поток gamescope (`DIXIE_SCREENSHOT_CMD`, кандидат: `gst-launch-1.0 pipewiresrc … ! pngenc snapshot=true ! filesink location={out}`);
-  - UI внутри игры: плагин Decky Loader (панель Quick Access), подключается к тому же `ws://127.0.0.1:7777/ws`;
-  - push-to-talk на L4/R4 через Steam Input.
+### В игре (Gaming Mode)
+
+- **Говорить:** держи **L4**, пока говоришь (кнопку можно сменить в панели: R4/L5/R5). Микрофон закрыт, пока кнопка не нажата, поэтому звук игры не мешает
+- **Панель:** `…` → Decky → **Дикси**: аватар, статус, последние реплики, превью скриншота, переключатель «Говорить по кнопке»
+- **Скриншот:** «Дикси, посмотри куда идти» — кадр снимается через `gamescopectl screenshot`
+- **Логи:** `journalctl --user -u dixie -f`
+
+### Как это устроено на Deck
+
+- **Push-to-talk** читает ядро напрямую из контроллера (`/dev/hidraw*`, Valve 28de:1205; L4/R4/L5/R5 = биты 41/42/15/16). Steam отдаёт события контроллера своему UI только когда тот в фокусе, поэтому через плагин кнопку в игре не поймать
+- **Плагин** только показывает UI и выбирает кнопку, всё остальное в ядре по `ws://127.0.0.1:7777/ws`
+- **Обновить плагин без sudo:** скопировать `dist/index.js` в `~/homebrew/plugins/Dixie/dist/` и перезагрузить плагин в Decky
+- **Desktop Mode:** скриншот через `spectacle`, UI также в браузере на http://127.0.0.1:7777
 
 ## Структура
 
@@ -75,16 +84,18 @@ core/src/
   gemini.rs      протокол Live API (setup, realtimeInput, toolResponse, парсинг)
   audio.rs       cpal: захват/воспроизведение, громкость для рта
   resample.rs    ресемплинг 48k→16k / 24k→48k
-  screenshot.rs  захват экрана → JPEG ≤1280px
+  screenshot.rs  захват экрана → JPEG ≤1280px (gamescope / spectacle / screencapture)
+  ptt_hid.rs     push-to-talk с задних кнопок Deck через hidraw
   server.rs      HTTP (статика UI) + WebSocket событий
   protocol.rs    JSON-протокол ядро ↔ UI
 ui/src/          аватар (SVG), WebSocket-клиент, интерфейс
+decky/src/       плагин Decky: панель Quick Access, выбор кнопки PTT
+deploy/deck/     сборка в Docker, сервис systemd, установка плагина
 ```
 
 ## Roadmap
 
-1. Проверить на реальном ключе: голос, `take_screenshot`, переподключение
-2. Gaming Mode: скриншот gamescope + плагин Decky
+1. Контекст игры (Steam appid → название в промпт), уровень спойлеров
+2. Звуковой сигнал при нажатии PTT
 3. Wake word «Дикси» (openWakeWord, локально)
 4. Аватар на Live2D / VRM вместо SVG
-5. Контекст игры (Steam appid → название в промпт), уровень спойлеров
