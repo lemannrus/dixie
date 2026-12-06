@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build a Steam Deck bundle on any machine with Docker: dist/dixie-deck.tar.gz
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+echo "==> UI"
+(cd ui && npm ci --silent && npm run build --silent)
+
+echo "==> Rust (linux/amd64 in Docker; first run is slow under emulation)"
+docker build --platform linux/amd64 -t dixie-deck-builder deploy/deck
+docker run --rm --platform linux/amd64 \
+  -v "$ROOT":/src \
+  -v dixie-cargo-registry:/usr/local/cargo/registry \
+  -e CARGO_TARGET_DIR=/src/target/deck \
+  dixie-deck-builder cargo build --release --locked
+
+echo "==> Bundle"
+STAGE="$ROOT/dist/dixie"
+rm -rf "$STAGE" && mkdir -p "$STAGE"
+cp target/deck/release/dixie "$STAGE/"
+cp -R ui/dist "$STAGE/ui"
+cp .env.example deploy/deck/run.sh "$STAGE/"
+tar -C "$ROOT/dist" -czf "$ROOT/dist/dixie-deck.tar.gz" dixie
+ls -lh "$ROOT/dist/dixie-deck.tar.gz"

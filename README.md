@@ -45,12 +45,26 @@ macOS: терминалу нужны права на **Микрофон** и **�
 
 ## Steam Deck
 
+### Сборка (на Mac/Linux с Docker)
+
+```bash
+./deploy/deck/build.sh      # -> dist/dixie-deck.tar.gz
+```
+
+### Установка на Deck (Desktop Mode)
+
+1. На Deck включить SSH (один раз): в Konsole выполнить `passwd`, затем `sudo systemctl enable --now sshd`. IP посмотреть через `ip -4 addr`
+2. Скопировать: `scp dist/dixie-deck.tar.gz deck@<IP>:~`
+3. На Deck: `tar xzf dixie-deck.tar.gz && ~/dixie/run.sh` (первый запуск создаст `~/dixie/.env`, вписать ключ, запустить снова)
+4. Открыть http://127.0.0.1:7777 в браузере на Deck
+
+### Режимы
+
 - **Desktop Mode:** работает как есть. Скриншот через `spectacle`, UI в браузере.
 - **Gaming Mode:** пока не проверено, нужно на железе:
   - скриншот через PipeWire-поток gamescope (`DIXIE_SCREENSHOT_CMD`, кандидат: `gst-launch-1.0 pipewiresrc … ! pngenc snapshot=true ! filesink location={out}`);
   - UI внутри игры: плагин Decky Loader (панель Quick Access), подключается к тому же `ws://127.0.0.1:7777/ws`;
   - push-to-talk на L4/R4 через Steam Input.
-- **Сборка для Deck:** `cargo build --release` прямо на Deck (Desktop Mode, нужен `alsa-lib`) или кросс-компиляция `x86_64-unknown-linux-gnu`. TLS на `ring`, cmake не нужен.
 
 ## Структура
 
