@@ -7,9 +7,11 @@ use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOO
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
 use crate::screenshot;
+use crate::wake::Wake;
 use anyhow::{bail, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -21,6 +23,9 @@ const ECHO_TAIL_MS: u64 = 400;
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Keep recording briefly after PTT release so the last word isn't clipped.
 const RELEASE_TAIL: Duration = Duration::from_millis(300);
+/// Audio kept from before the wake word fires, so Gemini hears the whole
+/// "Дикси, ..." phrase (the detector fires ~0.2-0.5 s after the word).
+const WAKE_PREROLL: usize = 2 * crate::audio::MIC_RATE as usize;
 
 /// Runtime-switchable settings shared with the UI server and watchers.
 pub struct Controls {
@@ -57,6 +62,13 @@ pub struct Session {
     /// PTT released, still recording until this instant.
     release_at: Option<std::time::Instant>,
     beeped: bool,
+    wake: Option<Wake>,
+    wake_hits: Option<mpsc::Receiver<()>>,
+    /// Wake word heard: the mic streams to Gemini until `cfg.wake_idle` passes
+    /// without anyone talking.
+    engaged_at: Option<std::time::Instant>,
+    last_activity: std::time::Instant,
+    preroll: VecDeque<i16>,
     turn_done: bool,
     last_level: f32,
 }
@@ -92,6 +104,11 @@ impl Session {
             ptt_down: false,
             release_at: None,
             beeped: false,
+            wake: None,
+            wake_hits: None,
+            engaged_at: None,
+            last_activity: std::time::Instant::now(),
+            preroll: VecDeque::with_capacity(WAKE_PREROLL + 1600),
             turn_done: true,
             last_level: 0.0,
         }
@@ -101,6 +118,7 @@ impl Session {
         let mut backoff = Duration::from_secs(1);
         loop {
             self.set_state(AvatarState::Connecting);
+            self.ensure_wake();
             // Mark the current game as seen: it goes into this session's prompt.
             let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers);
             self.restart_pending = false;
@@ -138,7 +156,8 @@ impl Session {
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         // Mic is open all the time only in auto mode; in PTT mode only while held.
-        self.audio.set_mic(self.mode == TalkMode::Auto);
+        // Mic open all the time except in PTT mode (only while held).
+        self.audio.set_mic(self.mode != TalkMode::PushToTalk);
         self.drain_mic();
         // Commands queued while offline (PTT presses etc.) are stale.
         while self.commands.try_recv().is_ok() {}
@@ -153,8 +172,11 @@ impl Session {
                         }
                     }
                 }
+                Some(()) = recv_hit(&mut self.wake_hits) => self.on_wake(live).await?,
                 Some(chunk) = self.mic.recv() => {
-                    if self.mic_open() {
+                    if self.mode == TalkMode::Wake {
+                        self.on_wake_chunk(live, chunk).await?;
+                    } else if self.mic_open() {
                         live.send(gemini::audio_chunk(&chunk)).await?;
                         self.last_sent = std::time::Instant::now();
                     }
@@ -172,6 +194,15 @@ impl Session {
                 _ = tick.tick() => {
                     self.on_tick();
                     self.finish_release(live).await?;
+                    if self.audio.is_playing() {
+                        // Replies arrive faster than they play: count idle time from the end.
+                        self.touch();
+                    } else if self.engaged_at.is_some() && self.last_activity.elapsed() > self.cfg.wake_idle {
+                        self.end_engagement(live).await?;
+                        if self.state == AvatarState::Listening {
+                            self.set_state(AvatarState::Idle);
+                        }
+                    }
                     if self.restart_pending && self.is_quiet() {
                         // New system prompt needs a new session (resuming keeps the old one).
                         tracing::info!("context changed, starting a fresh session");
@@ -190,14 +221,94 @@ impl Session {
 
     /// No turn in progress: user not talking, Dixie not answering.
     fn is_quiet(&self) -> bool {
-        !self.ptt_down && self.release_at.is_none() && self.turn_done && !self.audio.is_playing()
+        !self.ptt_down
+            && self.release_at.is_none()
+            && self.engaged_at.is_none()
+            && self.turn_done
+            && !self.audio.is_playing()
     }
 
     fn mic_open(&self) -> bool {
         match self.mode {
             TalkMode::PushToTalk => self.ptt_down || self.release_at.is_some(),
             TalkMode::Auto => !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)),
+            TalkMode::Wake => self.engaged_at.is_some(),
         }
+    }
+
+    /// Load the wake word model on first use; fall back to PTT if it can't load.
+    fn ensure_wake(&mut self) {
+        if self.mode != TalkMode::Wake || self.wake.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel(4);
+        match Wake::spawn(&self.cfg.wake_model, self.cfg.wake_threshold, tx) {
+            Ok(w) => {
+                self.wake = Some(w);
+                self.wake_hits = Some(rx);
+            }
+            Err(e) => {
+                self.report_error(format!("голосовой вызов недоступен: {e:#}"));
+                self.mode = TalkMode::PushToTalk;
+                self.mode_tx.send_replace(self.mode);
+                self.emit(UiEvent::Mode { mode: self.mode.as_str().into() });
+            }
+        }
+    }
+
+    async fn on_wake_chunk(&mut self, live: &mut LiveSession, chunk: Vec<i16>) -> Result<()> {
+        if self.engaged_at.is_some() {
+            // Half duplex: don't feed Dixie's own voice back from the speakers.
+            if !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)) {
+                live.send(gemini::audio_chunk(&chunk)).await?;
+                self.last_sent = std::time::Instant::now();
+            }
+            return Ok(());
+        }
+        self.preroll.extend(&chunk);
+        let extra = self.preroll.len().saturating_sub(WAKE_PREROLL);
+        self.preroll.drain(..extra);
+        // Not while Dixie talks: her own voice saying "Дикси" would trigger it.
+        if !self.audio.recently_played(ECHO_TAIL_MS) {
+            if let Some(w) = &self.wake {
+                w.feed(&chunk);
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_wake(&mut self, live: &mut LiveSession) -> Result<()> {
+        if self.mode != TalkMode::Wake || self.engaged_at.is_some() || self.audio.recently_played(ECHO_TAIL_MS) {
+            return Ok(());
+        }
+        tracing::info!("wake word");
+        self.audio.clear();
+        self.audio.beep();
+        self.engaged_at = Some(std::time::Instant::now());
+        self.last_activity = std::time::Instant::now();
+        self.set_state(AvatarState::Listening);
+        let preroll: Vec<i16> = self.preroll.drain(..).collect();
+        for c in preroll.chunks(1600) {
+            live.send(gemini::audio_chunk(c)).await?;
+        }
+        self.last_sent = std::time::Instant::now();
+        Ok(())
+    }
+
+    /// Conversation went quiet: stop streaming the mic, wait for "Дикси" again.
+    async fn end_engagement(&mut self, live: &mut LiveSession) -> Result<()> {
+        if let Some(since) = self.engaged_at.take() {
+            tracing::info!("wake: asleep after {:.0} s", since.elapsed().as_secs_f32());
+            live.send(gemini::audio_stream_end()).await?;
+            self.audio.beep_low();
+            self.preroll.clear();
+        }
+        Ok(())
+    }
+
+    /// Someone is talking (user or Dixie): keep the wake-word conversation open.
+    fn touch(&mut self) {
+        self.last_activity = std::time::Instant::now();
     }
 
     async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<Flow> {
@@ -293,12 +404,14 @@ impl Session {
         match ev {
             ServerEvent::SetupComplete | ServerEvent::GenerationComplete => {}
             ServerEvent::Audio { pcm, rate } => {
+                self.touch();
                 self.audio.play(&pcm, rate); // queued (muted) while the user holds PTT
                 if !self.ptt_down && self.release_at.is_none() {
                     self.set_state(AvatarState::Speaking);
                 }
             }
             ServerEvent::InputTranscript(text) => {
+                self.touch();
                 self.emit(UiEvent::Transcript { role: Role::User, text });
                 if self.state == AvatarState::Idle {
                     self.set_state(AvatarState::Listening);
@@ -319,6 +432,7 @@ impl Session {
                 }
             }
             ServerEvent::ToolCall(calls) => {
+                self.touch();
                 for call in calls {
                     self.on_tool_call(live, call).await?;
                 }
@@ -415,6 +529,8 @@ impl Session {
         self.audio.set_muted(false);
         self.release_at = None;
         self.ptt_down = false;
+        self.engaged_at = None;
+        self.preroll.clear();
         self.turn_done = true;
     }
 
@@ -434,5 +550,13 @@ impl Session {
 
     fn emit(&self, ev: UiEvent) {
         let _ = self.events.send(ev);
+    }
+}
+
+/// Next wake word hit, or never when wake mode was never started.
+async fn recv_hit(rx: &mut Option<mpsc::Receiver<()>>) -> Option<()> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }

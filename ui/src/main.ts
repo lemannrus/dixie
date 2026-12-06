@@ -58,6 +58,7 @@ function showGame(game: string | null): void {
 function showMode(mode: TalkMode): void {
   pttBtn.hidden = mode !== "ptt";
   hintEl.hidden = mode === "ptt";
+  hintEl.textContent = mode === "wake" ? "Скажи «Дикси», и я слушаю" : "Просто говори — я слушаю";
 }
 
 function onEvent(ev: UiEvent): void {

@@ -7,6 +7,9 @@ pub enum TalkMode {
     Auto,
     /// Client sends explicit activityStart/activityEnd (hold-to-talk).
     PushToTalk,
+    /// Mic always open locally; audio goes to Gemini only after the wake word
+    /// ("Дикси"), server-side VAD ends the turn.
+    Wake,
 }
 
 impl TalkMode {
@@ -14,6 +17,7 @@ impl TalkMode {
         match self {
             TalkMode::Auto => "auto",
             TalkMode::PushToTalk => "ptt",
+            TalkMode::Wake => "wake",
         }
     }
 
@@ -21,6 +25,7 @@ impl TalkMode {
         match s.to_lowercase().as_str() {
             "auto" => Some(TalkMode::Auto),
             "ptt" | "push-to-talk" => Some(TalkMode::PushToTalk),
+            "wake" => Some(TalkMode::Wake),
             _ => None,
         }
     }
@@ -50,6 +55,12 @@ pub struct Config {
     pub ptt_button: crate::ptt_hid::PttButton,
     pub listen_addr: SocketAddr,
     pub ui_dir: PathBuf,
+    /// sherpa-onnx keyword spotting model for the wake word.
+    pub wake_model: PathBuf,
+    /// Lower = triggers more easily (and falsely).
+    pub wake_threshold: f32,
+    /// After the wake word, keep listening until this long without speech.
+    pub wake_idle: std::time::Duration,
     pub screenshot_cmd: Option<String>,
     pub screenshot_max_width: u32,
     pub screenshot_delivery: ScreenshotDelivery,
@@ -135,6 +146,15 @@ impl Config {
             },
             listen_addr,
             ui_dir: var("DIXIE_UI_DIR").unwrap_or_else(|| "ui/dist".into()).into(),
+            wake_model: var("DIXIE_WAKE_MODEL").unwrap_or_else(|| "models/kws-ru".into()).into(),
+            wake_threshold: match var("DIXIE_WAKE_THRESHOLD") {
+                Some(s) => s.parse().context("DIXIE_WAKE_THRESHOLD must be a number like 0.25")?,
+                None => 0.25,
+            },
+            wake_idle: std::time::Duration::from_secs(match var("DIXIE_WAKE_IDLE_SECS") {
+                Some(s) => s.parse().context("DIXIE_WAKE_IDLE_SECS must be a whole number of seconds")?,
+                None => 10,
+            }),
             screenshot_cmd: var("DIXIE_SCREENSHOT_CMD"),
             screenshot_max_width,
             screenshot_delivery,
@@ -157,6 +177,9 @@ pub fn test_config() -> Config {
         ptt_button: crate::ptt_hid::PttButton::L4,
         listen_addr: "127.0.0.1:7777".parse().unwrap(),
         ui_dir: "ui/dist".into(),
+        wake_model: "models/kws-ru".into(),
+        wake_threshold: 0.25,
+        wake_idle: std::time::Duration::from_secs(10),
         screenshot_cmd: None,
         screenshot_max_width: 1280,
         screenshot_delivery: ScreenshotDelivery::ClientContent,

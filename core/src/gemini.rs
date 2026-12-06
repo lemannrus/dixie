@@ -159,8 +159,18 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
             None => json!({}),
         },
     });
-    if mode == TalkMode::PushToTalk {
-        setup["realtimeInputConfig"] = json!({ "automaticActivityDetection": { "disabled": true } });
+    match mode {
+        TalkMode::PushToTalk => {
+            setup["realtimeInputConfig"] = json!({ "automaticActivityDetection": { "disabled": true } });
+        }
+        // "Дикси… где я?": tolerate a pause after the name instead of answering it alone.
+        TalkMode::Wake => {
+            setup["realtimeInputConfig"] = json!({ "automaticActivityDetection": {
+                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                "silenceDurationMs": 1000,
+            } });
+        }
+        TalkMode::Auto => {}
     }
     json!({ "setup": setup })
 }
@@ -180,6 +190,11 @@ pub fn activity_start() -> Value {
 
 pub fn activity_end() -> Value {
     json!({ "realtimeInput": { "activityEnd": {} } })
+}
+
+/// Mic stream paused (server VAD mode): flush buffered audio.
+pub fn audio_stream_end() -> Value {
+    json!({ "realtimeInput": { "audioStreamEnd": true } })
 }
 
 pub fn text_turn(text: &str) -> Value {

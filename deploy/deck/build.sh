@@ -18,11 +18,15 @@ docker run --rm --platform linux/amd64 \
   -e CARGO_TARGET_DIR=/src/target/deck \
   dixie-deck-builder cargo build --release --locked
 
+echo "==> Wake word model"
+./deploy/fetch-wake-model.sh
+
 echo "==> Bundle"
 STAGE="$ROOT/dist/dixie"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp target/deck/release/dixie "$STAGE/"
 cp -R ui/dist "$STAGE/ui"
+mkdir -p "$STAGE/models" && cp -R models/kws-ru "$STAGE/models/"
 cp .env.example deploy/deck/run.sh deploy/deck/dixie.service deploy/deck/install-service.sh deploy/deck/install-plugin.sh "$STAGE/"
 mkdir -p "$STAGE/decky-plugin"
 cp -R decky/dist decky/plugin.json decky/package.json decky/LICENSE "$STAGE/decky-plugin/"

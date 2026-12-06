@@ -23,9 +23,16 @@ const STATUS: Record<AvatarState, string> = {
   error: "ошибка",
 };
 
+const MODES: { data: TalkMode; label: string }[] = [
+  { data: "ptt", label: "Кнопкой" },
+  { data: "wake", label: "Голосом: «Дикси»" },
+  { data: "auto", label: "Слушает всегда" },
+];
+
 const settings = {
   get mode(): TalkMode {
-    return (localStorage.getItem("dixie.mode") as TalkMode) ?? "ptt";
+    const m = localStorage.getItem("dixie.mode") as TalkMode | null;
+    return m && MODES.some((x) => x.data === m) ? m : "ptt";
   },
   set mode(v: TalkMode) {
     localStorage.setItem("dixie.mode", v);
@@ -95,6 +102,7 @@ function Content({ s }: { s: DixieStore }) {
           <div style={{ textAlign: "center", opacity: 0.8 }}>
             {snap.connected ? STATUS[snap.state] : "ядро Дикси не запущено"}
             {snap.connected && ptt && snap.state === "idle" ? ` · держи ${button}` : ""}
+            {snap.connected && snap.mode === "wake" && snap.state === "idle" ? " · скажи «Дикси»" : ""}
           </div>
         </PanelSectionRow>
         {snap.connected && (
@@ -146,13 +154,20 @@ function Content({ s }: { s: DixieStore }) {
           </ButtonItem>
         </PanelSectionRow>
         <PanelSectionRow>
-          <ToggleField
-            label="Говорить по кнопке"
-            description={ptt ? `Держи ${button}, пока говоришь` : "Дикси слышит всё, включая звук игры"}
-            checked={ptt}
+          <DropdownItem
+            label="Как звать Дикси"
+            description={
+              snap.mode === "wake"
+                ? "Скажи «Дикси, …». Микрофон открыт всегда, около 2% CPU"
+                : snap.mode === "auto"
+                  ? "Дикси слышит всё, включая звук игры"
+                  : `Держи ${button}, пока говоришь`
+            }
+            rgOptions={MODES}
+            selectedOption={snap.mode ?? settings.mode}
             disabled={!snap.connected}
-            onChange={(on) => {
-              const mode: TalkMode = on ? "ptt" : "auto";
+            onChange={(o) => {
+              const mode = o.data as TalkMode;
               settings.mode = mode;
               s.setMode(mode);
             }}

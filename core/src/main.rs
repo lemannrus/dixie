@@ -8,6 +8,7 @@ mod resample;
 mod screenshot;
 mod server;
 mod session;
+mod wake;
 
 use anyhow::Result;
 use std::sync::Arc;
@@ -25,6 +26,10 @@ async fn main() -> Result<()> {
     // ring keeps cross-compiling for the Steam Deck simple (no cmake/aws-lc).
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
+
+    if std::env::args().any(|a| a == "--wake-test") {
+        return wake_test().await;
+    }
 
     let cfg = Arc::new(config::Config::from_env()?);
     tracing::info!(
@@ -71,5 +76,41 @@ async fn main() -> Result<()> {
         _ = session.run() => {}
         _ = tokio::signal::ctrl_c() => tracing::info!("bye"),
     }
+    Ok(())
+}
+
+/// `pw-record --rate 16000 --channels 1 --format s16 - | dixie --wake-test`:
+/// print every wake word detection (tuning / CPU measurement).
+async fn wake_test() -> Result<()> {
+    use std::io::Read;
+    let dir = std::env::var("DIXIE_WAKE_MODEL").unwrap_or_else(|_| "models/kws-ru".into());
+    let threshold = std::env::var("DIXIE_WAKE_THRESHOLD").ok().and_then(|s| s.parse().ok()).unwrap_or(0.25);
+    let (hits_tx, mut hits) = mpsc::channel(8);
+    let wake = wake::Wake::spawn(std::path::Path::new(&dir), threshold, hits_tx)?;
+    let start = std::time::Instant::now();
+    tokio::spawn(async move {
+        while hits.recv().await.is_some() {
+            println!("{:7.2}s  ДИКСИ", start.elapsed().as_secs_f32());
+        }
+    });
+    tokio::task::spawn_blocking(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut head = [0u8; 24];
+        if stdin.read_exact(&mut head).is_err() {
+            return;
+        }
+        let mut buf = [0u8; 1600];
+        // Not an AU header: those 24 bytes were audio already.
+        if &head[..4] != b".snd" {
+            wake.feed(&head.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
+        }
+        while stdin.read_exact(&mut buf).is_ok() {
+            // Files arrive faster than real time; feed() drops audio when the detector lags.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            wake.feed(&buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
+        }
+    })
+    .await?;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     Ok(())
 }

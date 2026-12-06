@@ -11,7 +11,7 @@ export type AvatarState =
 
 export type Role = "user" | "dixie";
 
-export type TalkMode = "auto" | "ptt";
+export type TalkMode = "auto" | "ptt" | "wake";
 
 export type Spoilers = "hints" | "direct";
 

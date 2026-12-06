@@ -115,12 +115,21 @@ impl AudioHandle {
 
     /// Short walkie-talkie style tone: "mic is open, talk now".
     pub fn beep(&self) {
+        self.tone(880.0, 0.07);
+    }
+
+    /// Lower, longer cue: Dixie stopped listening.
+    pub fn beep_low(&self) {
+        self.tone(440.0, 0.12);
+    }
+
+    fn tone(&self, freq: f32, secs: f32) {
         let rate = self.out.rate as f32;
-        let len = (rate * 0.07) as usize;
+        let len = (rate * secs) as usize;
         let fade = (rate * 0.01) as usize;
         let tone = (0..len).map(|i| {
             let env = (i.min(len - i) as f32 / fade as f32).min(1.0);
-            (i as f32 * 2.0 * std::f32::consts::PI * 880.0 / rate).sin() * 0.2 * env
+            (i as f32 * 2.0 * std::f32::consts::PI * freq / rate).sin() * 0.2 * env
         });
         self.out.cue.lock().unwrap().extend(tone);
         self.set_speaker(true);
