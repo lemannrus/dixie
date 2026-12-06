@@ -23,6 +23,12 @@ struct Output {
     level: AtomicU32,
     epoch: Instant,
     last_active_ms: AtomicU64,
+    /// Hold speech (keep it queued) while the user is talking.
+    muted: AtomicBool,
+    /// UI sounds (PTT beep): mixed in even while speech is muted.
+    cue: Mutex<VecDeque<f32>>,
+    /// Set by the first mic callback after the stream opened.
+    mic_live: AtomicBool,
 }
 
 /// Open/close requests for the audio thread. Streams are closed (not just paused)
@@ -89,9 +95,35 @@ impl AudioHandle {
 
     /// Call periodically: closes the speaker stream after a stretch of silence.
     pub fn maintain(&self) {
-        if self.speaker_on.load(Relaxed) && !self.recently_played(SPEAKER_IDLE_MS) {
+        if self.speaker_on.load(Relaxed)
+            && !self.recently_played(SPEAKER_IDLE_MS)
+            && self.out.cue.lock().unwrap().is_empty()
+        {
             self.set_speaker(false);
         }
+    }
+
+    /// Hold (true) or release (false) queued speech playback.
+    pub fn set_muted(&self, muted: bool) {
+        self.out.muted.store(muted, Relaxed);
+    }
+
+    /// True once the mic stream is actually delivering audio.
+    pub fn mic_live(&self) -> bool {
+        self.out.mic_live.load(Relaxed)
+    }
+
+    /// Short walkie-talkie style tone: "mic is open, talk now".
+    pub fn beep(&self) {
+        let rate = self.out.rate as f32;
+        let len = (rate * 0.07) as usize;
+        let fade = (rate * 0.01) as usize;
+        let tone = (0..len).map(|i| {
+            let env = (i.min(len - i) as f32 / fade as f32).min(1.0);
+            (i as f32 * 2.0 * std::f32::consts::PI * 880.0 / rate).sin() * 0.2 * env
+        });
+        self.out.cue.lock().unwrap().extend(tone);
+        self.set_speaker(true);
     }
 
     /// Queue model speech (mono i16 at `rate`) for playback.
@@ -143,7 +175,7 @@ struct Engine {
     out_cfg: cpal::SupportedStreamConfig,
     out: Arc<Output>,
     mic_tx: mpsc::Sender<Vec<i16>>,
-    mic: Option<cpal::Stream>,
+    mic: Option<Mic>,
     speaker: Option<cpal::Stream>,
 }
 
@@ -156,8 +188,15 @@ impl Engine {
         let output = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no default output device (speakers)"))?;
-        let in_cfg = input.default_input_config().context("mic config")?;
-        let out_cfg = output.default_output_config().context("speaker config")?;
+        // Prefer 48 kHz (PipeWire's graph rate on the Deck) so nothing gets resampled.
+        let in_cfg = prefer_rate(
+            input.default_input_config().context("mic config")?,
+            input.supported_input_configs().ok().map(|c| c.collect()).unwrap_or_default(),
+        );
+        let out_cfg = prefer_rate(
+            output.default_output_config().context("speaker config")?,
+            output.supported_output_configs().ok().map(|c| c.collect()).unwrap_or_default(),
+        );
         tracing::info!(
             "mic: {} ({} Hz, {} ch, {:?}); speakers: {} ({} Hz, {} ch, {:?})",
             input.name().unwrap_or_default(),
@@ -176,15 +215,22 @@ impl Engine {
             level: AtomicU32::new(0),
             epoch: Instant::now(),
             last_active_ms: AtomicU64::new(0),
+            muted: AtomicBool::new(false),
+            cue: Mutex::new(VecDeque::new()),
+            mic_live: AtomicBool::new(false),
         });
         Ok(Self { input, in_cfg, output, out_cfg, out, mic_tx, mic: None, speaker: None })
     }
 
     fn apply(&mut self, cmd: Ctl) {
         let result = match cmd {
-            Ctl::Mic(true) if self.mic.is_none() => self.open_mic().map(|s| self.mic = Some(s)),
+            Ctl::Mic(true) if self.mic.is_none() => {
+                self.out.mic_live.store(false, Relaxed);
+                self.open_mic().map(|m| self.mic = Some(m))
+            }
             Ctl::Mic(false) => {
                 self.mic = None;
+                self.out.mic_live.store(false, Relaxed);
                 Ok(())
             }
             Ctl::Speaker(true) if self.speaker.is_none() => self.open_speaker().map(|s| self.speaker = Some(s)),
@@ -199,15 +245,28 @@ impl Engine {
         }
     }
 
-    fn open_mic(&self) -> Result<cpal::Stream> {
+    fn open_mic(&self) -> Result<Mic> {
+        if let Some(pw) = pw_record::available() {
+            match pw.spawn(self.mic_tx.clone(), self.out.clone()) {
+                Ok(child) => {
+                    tracing::debug!("mic opened (pw-record)");
+                    return Ok(Mic::PwRecord(child));
+                }
+                Err(e) => tracing::warn!("pw-record failed, falling back to ALSA: {e:#}"),
+            }
+        }
+        self.open_cpal_mic().map(Mic::Cpal)
+    }
+
+    fn open_cpal_mic(&self) -> Result<cpal::Stream> {
         let mut cfg: StreamConfig = self.in_cfg.config();
         cfg.buffer_size = pick_buffer(self.in_cfg.buffer_size(), 1024);
-        let (dev, tx) = (&self.input, self.mic_tx.clone());
+        let (dev, tx, out) = (&self.input, self.mic_tx.clone(), self.out.clone());
         let stream = match self.in_cfg.sample_format() {
-            SampleFormat::F32 => build_input::<f32>(dev, &cfg, tx)?,
-            SampleFormat::I16 => build_input::<i16>(dev, &cfg, tx)?,
-            SampleFormat::U16 => build_input::<u16>(dev, &cfg, tx)?,
-            SampleFormat::I32 => build_input::<i32>(dev, &cfg, tx)?,
+            SampleFormat::F32 => build_input::<f32>(dev, &cfg, tx, out)?,
+            SampleFormat::I16 => build_input::<i16>(dev, &cfg, tx, out)?,
+            SampleFormat::U16 => build_input::<u16>(dev, &cfg, tx, out)?,
+            SampleFormat::I32 => build_input::<i32>(dev, &cfg, tx, out)?,
             f => bail!("unsupported mic sample format {f:?}"),
         };
         stream.play().context("start mic stream")?;
@@ -232,6 +291,141 @@ impl Engine {
     }
 }
 
+const PREFERRED_RATE: u32 = 48_000;
+
+fn prefer_rate(
+    default: cpal::SupportedStreamConfig,
+    supported: Vec<cpal::SupportedStreamConfigRange>,
+) -> cpal::SupportedStreamConfig {
+    if default.sample_rate().0 == PREFERRED_RATE {
+        return default;
+    }
+    supported
+        .into_iter()
+        .find(|r| {
+            r.channels() == default.channels()
+                && r.sample_format() == default.sample_format()
+                && (r.min_sample_rate().0..=r.max_sample_rate().0).contains(&PREFERRED_RATE)
+        })
+        .map(|r| r.with_sample_rate(cpal::SampleRate(PREFERRED_RATE)))
+        .unwrap_or(default)
+}
+
+/// An open microphone. Dropping it closes the capture.
+enum Mic {
+    Cpal(#[allow(dead_code)] cpal::Stream),
+    PwRecord(#[allow(dead_code)] pw_record::Capture),
+}
+
+/// Native PipeWire capture via `pw-record` (Linux).
+///
+/// Capturing through the ALSA compatibility layer made PipeWire run the whole graph
+/// (game audio and the Deck's DSP chain included) in small quanta: +40% CPU while
+/// the mic was open. `pw-record` with a relaxed latency costs <1%, delivers 16 kHz
+/// mono directly, and can target the raw mic node, bypassing the mic DSP chain.
+mod pw_record {
+    use super::{Output, MIC_CHUNK, MIC_RATE};
+    use anyhow::{Context, Result};
+    use std::io::Read;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::{Arc, OnceLock};
+    use tokio::sync::mpsc;
+
+    pub struct PwRecord {
+        target: Option<String>,
+    }
+
+    pub struct Capture(Child);
+
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// `Some` on Linux when pw-record is installed (checked once).
+    pub fn available() -> Option<&'static PwRecord> {
+        static PW: OnceLock<Option<PwRecord>> = OnceLock::new();
+        PW.get_or_init(|| {
+            if !cfg!(target_os = "linux") || std::env::var("DIXIE_MIC_BACKEND").as_deref() == Ok("alsa") {
+                return None;
+            }
+            Command::new("pw-record").arg("--version").output().ok()?.status.success().then(|| {
+                let target = std::env::var("DIXIE_MIC_TARGET").ok().filter(|s| !s.is_empty()).or_else(raw_mic_node);
+                tracing::info!("mic backend: pw-record (target: {})", target.as_deref().unwrap_or("default"));
+                PwRecord { target }
+            })
+        })
+        .as_ref()
+    }
+
+    /// Numeric PipeWire id of the node called `name`, via pw-dump (~30 ms).
+    fn node_id(name: &str) -> Option<u64> {
+        let out = Command::new("pw-dump").output().ok()?;
+        let objs: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).ok()?;
+        objs.iter().find_map(|o| {
+            (o.pointer("/info/props/node.name")?.as_str()? == name).then(|| o["id"].as_u64())?
+        })
+    }
+
+    /// On the Steam Deck the default source is a DSP loopback in front of the real
+    /// mic ("alsa_loopback_device.<raw node>"); capture the raw node instead.
+    fn raw_mic_node() -> Option<String> {
+        let out = Command::new("wpctl").args(["inspect", "@DEFAULT_AUDIO_SOURCE@"]).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let name = text
+            .lines()
+            .find_map(|l| l.trim().trim_start_matches("* ").strip_prefix("node.name = "))?
+            .trim_matches('"');
+        name.strip_prefix("alsa_loopback_device.").map(str::to_owned)
+    }
+
+    impl PwRecord {
+        pub fn spawn(&self, tx: mpsc::Sender<Vec<i16>>, out: Arc<Output>) -> Result<Capture> {
+            let mut cmd = Command::new("pw-record");
+            cmd.args(["--rate", &MIC_RATE.to_string(), "--channels", "1", "--format", "s16", "--latency", "100ms"]);
+            if let Some(t) = &self.target {
+                // pw-record links a node by name only when the session manager lets it;
+                // the Deck's raw mic is reachable only by numeric id (ids change across
+                // PipeWire restarts, so resolve on every open).
+                let t = node_id(t).map(|id| id.to_string()).unwrap_or_else(|| t.clone());
+                cmd.args(["--target", &t]);
+            }
+            let mut child = cmd
+                .arg("-")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("spawn pw-record")?;
+            let mut stdout = child.stdout.take().context("pw-record stdout")?;
+            std::thread::Builder::new().name("pw-record".into()).spawn(move || {
+                // To a pipe pw-record writes Sun AU: ".snd", big-endian data offset, ...
+                let mut head = [0u8; 8];
+                if stdout.read_exact(&mut head).is_err() {
+                    return;
+                }
+                let skip = if &head[..4] == b".snd" {
+                    u32::from_be_bytes([head[4], head[5], head[6], head[7]]).saturating_sub(8) as u64
+                } else {
+                    0
+                };
+                if std::io::copy(&mut (&mut stdout).take(skip), &mut std::io::sink()).is_err() {
+                    return;
+                }
+                let mut buf = vec![0u8; MIC_CHUNK * 2];
+                while stdout.read_exact(&mut buf).is_ok() {
+                    out.mic_live.store(true, Relaxed);
+                    let chunk = buf.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                    let _ = tx.try_send(chunk);
+                }
+            })?;
+            Ok(Capture(child))
+        }
+    }
+}
+
 /// Larger buffers = fewer wakeups for the whole PipeWire graph (games included).
 fn pick_buffer(supported: &cpal::SupportedBufferSize, want: u32) -> cpal::BufferSize {
     match supported {
@@ -244,6 +438,7 @@ fn build_input<T>(
     dev: &cpal::Device,
     cfg: &StreamConfig,
     tx: mpsc::Sender<Vec<i16>>,
+    out: Arc<Output>,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample,
@@ -258,6 +453,7 @@ where
     let stream = dev.build_input_stream(
         cfg,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
+            out.mic_live.store(true, Relaxed);
             mono.clear();
             for frame in data.chunks(channels) {
                 let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
@@ -290,18 +486,24 @@ where
             let mut frames = 0usize;
             let mut active = false;
             {
+                let muted = out.muted.load(Relaxed);
                 let mut buf = out.buf.lock().unwrap();
+                let mut cue = out.cue.lock().unwrap();
                 for frame in data.chunks_mut(channels) {
-                    let s = match buf.pop_front() {
-                        Some(s) => {
-                            active = true;
-                            s
+                    let speech = if muted {
+                        0.0
+                    } else {
+                        match buf.pop_front() {
+                            Some(s) => {
+                                active = true;
+                                s
+                            }
+                            None => 0.0,
                         }
-                        None => 0.0,
                     };
-                    sum_sq += s * s;
+                    sum_sq += speech * speech;
                     frames += 1;
-                    let v = T::from_sample(s);
+                    let v = T::from_sample(speech + cue.pop_front().unwrap_or(0.0));
                     frame.iter_mut().for_each(|x| *x = v);
                 }
             }

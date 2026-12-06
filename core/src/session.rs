@@ -18,6 +18,8 @@ const SCREENSHOT_PROMPT: &str =
 const ECHO_TAIL_MS: u64 = 400;
 /// Gemini drops sessions after ~60 s without client messages (close 1008).
 const KEEPALIVE: Duration = Duration::from_secs(20);
+/// Keep recording briefly after PTT release so the last word isn't clipped.
+const RELEASE_TAIL: Duration = Duration::from_millis(300);
 
 enum Flow {
     Continue,
@@ -38,6 +40,9 @@ pub struct Session {
     mode: TalkMode,
     resume_handle: Option<String>,
     ptt_down: bool,
+    /// PTT released, still recording until this instant.
+    release_at: Option<std::time::Instant>,
+    beeped: bool,
     turn_done: bool,
     last_level: f32,
 }
@@ -67,6 +72,8 @@ impl Session {
             state: AvatarState::Connecting,
             resume_handle: None,
             ptt_down: false,
+            release_at: None,
+            beeped: false,
             turn_done: true,
             last_level: 0.0,
         }
@@ -138,6 +145,7 @@ impl Session {
                 }
                 _ = tick.tick() => {
                     self.on_tick();
+                    self.finish_release(live).await?;
                     if self.last_sent.elapsed() > KEEPALIVE {
                         // 20 ms of silence keeps an idle (push-to-talk) session alive.
                         live.send(gemini::audio_chunk(&[0i16; 320])).await?;
@@ -150,7 +158,7 @@ impl Session {
 
     fn mic_open(&self) -> bool {
         match self.mode {
-            TalkMode::PushToTalk => self.ptt_down,
+            TalkMode::PushToTalk => self.ptt_down || self.release_at.is_some(),
             TalkMode::Auto => !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)),
         }
     }
@@ -180,16 +188,19 @@ impl Session {
                 tracing::info!("PTT {}", if down { "down" } else { "up" });
                 if down && !self.ptt_down {
                     self.ptt_down = true;
+                    if self.release_at.take().is_some() {
+                        // Pressed again within the release tail: same utterance continues.
+                        return Ok(Flow::Continue);
+                    }
                     self.audio.set_mic(true);
                     self.audio.clear(); // barge-in
+                    self.audio.set_muted(true); // don't talk over the user
+                    self.beeped = false;
                     live.send(gemini::activity_start()).await?;
                     self.set_state(AvatarState::Listening);
                 } else if !down && self.ptt_down {
                     self.ptt_down = false;
-                    live.send(gemini::activity_end()).await?;
-                    self.audio.set_mic(false);
-                    self.turn_done = false;
-                    self.set_state(AvatarState::Thinking);
+                    self.release_at = Some(std::time::Instant::now() + RELEASE_TAIL);
                 }
             }
             UiCommand::Ptt { .. } => tracing::debug!("PTT ignored: DIXIE_MODE=auto"),
@@ -230,8 +241,10 @@ impl Session {
         match ev {
             ServerEvent::SetupComplete | ServerEvent::GenerationComplete => {}
             ServerEvent::Audio { pcm, rate } => {
-                self.audio.play(&pcm, rate);
-                self.set_state(AvatarState::Speaking);
+                self.audio.play(&pcm, rate); // queued (muted) while the user holds PTT
+                if !self.ptt_down && self.release_at.is_none() {
+                    self.set_state(AvatarState::Speaking);
+                }
             }
             ServerEvent::InputTranscript(text) => {
                 self.emit(UiEvent::Transcript { role: Role::User, text });
@@ -310,8 +323,27 @@ impl Session {
         Ok(jpeg)
     }
 
+    /// End the user's turn once the PTT release tail has elapsed.
+    async fn finish_release(&mut self, live: &mut LiveSession) -> Result<()> {
+        let Some(at) = self.release_at else { return Ok(()) };
+        if std::time::Instant::now() < at {
+            return Ok(());
+        }
+        self.release_at = None;
+        live.send(gemini::activity_end()).await?;
+        self.audio.set_mic(false);
+        self.audio.set_muted(false);
+        self.turn_done = false;
+        self.set_state(if self.audio.is_playing() { AvatarState::Speaking } else { AvatarState::Thinking });
+        Ok(())
+    }
+
     fn on_tick(&mut self) {
         self.audio.maintain();
+        if self.ptt_down && !self.beeped && self.audio.mic_live() {
+            self.beeped = true;
+            self.audio.beep();
+        }
         let level = self.audio.level();
         if (level - self.last_level).abs() > 0.01 || (level < 0.01 && self.last_level >= 0.01) {
             self.last_level = level;
@@ -328,6 +360,8 @@ impl Session {
 
     fn reset_turn(&mut self) {
         self.audio.clear();
+        self.audio.set_muted(false);
+        self.release_at = None;
         self.ptt_down = false;
         self.turn_done = true;
     }
