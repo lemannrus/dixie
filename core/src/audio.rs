@@ -353,7 +353,10 @@ mod pw_record {
                 return None;
             }
             Command::new("pw-record").arg("--version").output().ok()?.status.success().then(|| {
-                let target = std::env::var("DIXIE_MIC_TARGET").ok().filter(|s| !s.is_empty()).or_else(raw_mic_node);
+                // Default source on purpose. The Deck's raw mic node (behind Valve's DSP
+                // loopback) is cheaper but unreliable: after a reboot it can deliver
+                // pure silence. pw-record with a 100 ms quantum keeps the DSP cheap.
+                let target = std::env::var("DIXIE_MIC_TARGET").ok().filter(|s| !s.is_empty());
                 tracing::info!("mic backend: pw-record (target: {})", target.as_deref().unwrap_or("default"));
                 PwRecord { target }
             })
@@ -368,18 +371,6 @@ mod pw_record {
         objs.iter().find_map(|o| {
             (o.pointer("/info/props/node.name")?.as_str()? == name).then(|| o["id"].as_u64())?
         })
-    }
-
-    /// On the Steam Deck the default source is a DSP loopback in front of the real
-    /// mic ("alsa_loopback_device.<raw node>"); capture the raw node instead.
-    fn raw_mic_node() -> Option<String> {
-        let out = Command::new("wpctl").args(["inspect", "@DEFAULT_AUDIO_SOURCE@"]).output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let name = text
-            .lines()
-            .find_map(|l| l.trim().trim_start_matches("* ").strip_prefix("node.name = "))?
-            .trim_matches('"');
-        name.strip_prefix("alsa_loopback_device.").map(str::to_owned)
     }
 
     impl PwRecord {
