@@ -320,6 +320,8 @@ fn prefer_rate(
         .unwrap_or(default)
 }
 
+pub use pw_record::{node_id, set_mic_target};
+
 /// An open microphone. Dropping it closes the capture.
 enum Mic {
     Cpal(#[allow(dead_code)] cpal::Stream),
@@ -338,7 +340,7 @@ mod pw_record {
     use std::io::Read;
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::Ordering::Relaxed;
-    use std::sync::{Arc, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
     use tokio::sync::mpsc;
 
     pub struct PwRecord {
@@ -373,12 +375,22 @@ mod pw_record {
         .as_ref()
     }
 
-    /// Numeric PipeWire id of the node called `name`, via pw-dump (~30 ms).
-    fn node_id(name: &str) -> Option<u64> {
+    /// Capture from this node instead of the configured one (the echo canceller).
+    /// Takes effect the next time the mic opens.
+    static OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+
+    pub fn set_mic_target(target: Option<&str>) {
+        *OVERRIDE.lock().unwrap() = target.map(Into::into);
+    }
+
+    /// `object.serial` of the node called `name`, via pw-dump (~30 ms). That is
+    /// what a numeric `--target` means in PipeWire 1.x (not the object id).
+    pub fn node_id(name: &str) -> Option<u64> {
         let out = Command::new("pw-dump").output().ok()?;
         let objs: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).ok()?;
         objs.iter().find_map(|o| {
-            (o.pointer("/info/props/node.name")?.as_str()? == name).then(|| o["id"].as_u64())?
+            let props = o.pointer("/info/props")?;
+            (props.get("node.name")?.as_str()? == name).then(|| props.get("object.serial")?.as_u64())?
         })
     }
 
@@ -386,7 +398,8 @@ mod pw_record {
         pub fn spawn(&self, tx: mpsc::Sender<Vec<i16>>, out: Arc<Output>) -> Result<Capture> {
             let mut cmd = Command::new("pw-record");
             cmd.args(["--rate", &MIC_RATE.to_string(), "--channels", "1", "--format", "s16", "--latency", "100ms"]);
-            if let Some(t) = &self.target {
+            let target = OVERRIDE.lock().unwrap().clone().or_else(|| self.target.clone());
+            if let Some(t) = &target {
                 // pw-record links a node by name only when the session manager lets it;
                 // the Deck's raw mic is reachable only by numeric id (ids change across
                 // PipeWire restarts, so resolve on every open).

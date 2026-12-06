@@ -53,6 +53,8 @@ pub struct Config {
     /// Initial talk mode; UIs can switch it at runtime.
     pub mode: TalkMode,
     pub half_duplex: bool,
+    /// PipeWire echo cancellation in wake/auto modes (Linux).
+    pub aec: bool,
     pub ptt_button: crate::ptt_hid::PttButton,
     pub listen_addr: SocketAddr,
     pub ui_dir: PathBuf,
@@ -148,6 +150,7 @@ impl Config {
                     .with_context(|| format!("DIXIE_SPOILERS: expected hints|direct, got `{s}`"))?,
             },
             half_duplex: flag("DIXIE_HALF_DUPLEX", true)?,
+            aec: flag("DIXIE_AEC", true)?,
             ptt_button: match var("DIXIE_PTT_BUTTON") {
                 None => crate::ptt_hid::PttButton::L4,
                 Some(s) => crate::ptt_hid::PttButton::parse(&s)
@@ -194,6 +197,7 @@ pub fn test_config() -> Config {
         mode: TalkMode::Auto,
         spoilers: crate::game::Spoilers::Hints,
         half_duplex: true,
+        aec: false,
         ptt_button: crate::ptt_hid::PttButton::L4,
         listen_addr: "127.0.0.1:7777".parse().unwrap(),
         ui_dir: "ui/dist".into(),

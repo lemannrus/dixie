@@ -77,6 +77,14 @@ pub struct Session {
     preroll: VecDeque<i16>,
     turn_done: bool,
     last_level: f32,
+    /// Echo canceller (wake/auto modes); lets "Дикси" interrupt Dixie.
+    aec: Option<crate::aec::Aec>,
+    aec_failed: bool,
+    /// Gemini is still sending the current reply (audio or tool calls).
+    generating: bool,
+    /// Interrupted by the wake word: discard the rest of the reply until Gemini
+    /// confirms (interrupted / turnComplete).
+    drop_reply: bool,
 }
 
 impl Session {
@@ -120,6 +128,10 @@ impl Session {
             preroll: VecDeque::with_capacity(WAKE_PREROLL + 1600),
             turn_done: true,
             last_level: 0.0,
+            aec: None,
+            aec_failed: false,
+            generating: false,
+            drop_reply: false,
         }
     }
 
@@ -128,6 +140,7 @@ impl Session {
         loop {
             self.set_state(AvatarState::Connecting);
             self.ensure_wake();
+            self.ensure_aec().await;
             // Mark the current game as seen: it goes into this session's prompt.
             let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers)
                 + &self.language.prompt();
@@ -241,8 +254,41 @@ impl Session {
     fn mic_open(&self) -> bool {
         match self.mode {
             TalkMode::PushToTalk => self.ptt_down || self.release_at.is_some(),
-            TalkMode::Auto => !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)),
+            TalkMode::Auto => !self.echo_blocked(),
             TalkMode::Wake => self.engaged_at.is_some(),
+        }
+    }
+
+    /// Half duplex: Dixie's own voice must not reach Gemini. With echo
+    /// cancellation only while she plays (no reverb tail to wait out).
+    fn echo_blocked(&self) -> bool {
+        self.cfg.half_duplex
+            && if self.aec.is_some() { self.audio.is_playing() } else { self.audio.recently_played(ECHO_TAIL_MS) }
+    }
+
+    /// Echo canceller on in wake/auto modes, off in PTT (Dixie is silent while
+    /// the button is held). The mic reopens on the right node at the next drive().
+    async fn ensure_aec(&mut self) {
+        let want = self.cfg.aec && self.mode != TalkMode::PushToTalk;
+        if want == self.aec.is_some() || (want && self.aec_failed) {
+            return;
+        }
+        self.audio.set_mic(false);
+        if !want {
+            crate::audio::set_mic_target(None);
+            self.aec = None;
+            return;
+        }
+        match tokio::task::spawn_blocking(crate::aec::Aec::start).await {
+            Ok(Ok(aec)) => {
+                crate::audio::set_mic_target(Some(crate::aec::SOURCE));
+                self.aec = Some(aec);
+            }
+            Ok(Err(e)) => {
+                tracing::warn!("echo cancellation unavailable: {e:#}");
+                self.aec_failed = true;
+            }
+            Err(e) => tracing::warn!("echo cancellation: {e}"),
         }
     }
 
@@ -267,19 +313,19 @@ impl Session {
     }
 
     async fn on_wake_chunk(&mut self, live: &mut LiveSession, chunk: Vec<i16>) -> Result<()> {
-        if self.engaged_at.is_some() {
-            // Half duplex: don't feed Dixie's own voice back from the speakers.
-            if !(self.cfg.half_duplex && self.audio.recently_played(ECHO_TAIL_MS)) {
-                live.send(gemini::audio_chunk(&chunk)).await?;
-                self.last_sent = std::time::Instant::now();
-            }
+        if self.engaged_at.is_some() && !self.echo_blocked() {
+            live.send(gemini::audio_chunk(&chunk)).await?;
+            self.last_sent = std::time::Instant::now();
             return Ok(());
         }
+        // Waiting for "Дикси", or Dixie is talking (half duplex): then the wake
+        // word interrupts her.
         self.preroll.extend(&chunk);
         let extra = self.preroll.len().saturating_sub(WAKE_PREROLL);
         self.preroll.drain(..extra);
-        // Not while Dixie talks: her own voice saying "Дикси" would trigger it.
-        if !self.audio.recently_played(ECHO_TAIL_MS) {
+        // Without echo cancellation not while Dixie talks: her own voice saying
+        // "Дикси" would trigger it.
+        if self.aec.is_some() || !self.audio.recently_played(ECHO_TAIL_MS) {
             if let Some(w) = &self.wake {
                 w.feed(&chunk);
             }
@@ -288,10 +334,20 @@ impl Session {
     }
 
     async fn on_wake(&mut self, live: &mut LiveSession) -> Result<()> {
-        if self.mode != TalkMode::Wake || self.engaged_at.is_some() || self.audio.recently_played(ECHO_TAIL_MS) {
+        if self.mode != TalkMode::Wake
+            || (self.engaged_at.is_some() && !self.echo_blocked())
+            || (self.aec.is_none() && self.audio.recently_played(ECHO_TAIL_MS))
+        {
             return Ok(());
         }
-        tracing::info!("wake word");
+        if self.audio.is_playing() || self.generating {
+            // Barge-in: silence her now. Gemini stops once its VAD hears the user
+            // (preroll below); until then the rest of the reply is discarded.
+            tracing::info!("wake word: interrupting");
+            self.drop_reply = self.generating;
+        } else {
+            tracing::info!("wake word");
+        }
         self.audio.clear();
         self.audio.beep();
         self.engaged_at = Some(std::time::Instant::now());
@@ -433,6 +489,10 @@ impl Session {
             ServerEvent::SetupComplete | ServerEvent::GenerationComplete => {}
             ServerEvent::Audio { pcm, rate } => {
                 self.touch();
+                self.generating = true;
+                if self.drop_reply {
+                    return Ok(Flow::Continue);
+                }
                 self.audio.play(&pcm, rate); // queued (muted) while the user holds PTT
                 if !self.ptt_down && self.release_at.is_none() {
                     self.set_state(AvatarState::Speaking);
@@ -449,10 +509,14 @@ impl Session {
                 self.emit(UiEvent::Transcript { role: Role::Dixie, text });
             }
             ServerEvent::Interrupted => {
+                self.generating = false;
+                self.drop_reply = false;
                 self.audio.clear();
                 self.set_state(AvatarState::Listening);
             }
             ServerEvent::TurnComplete => {
+                self.generating = false;
+                self.drop_reply = false;
                 self.turn_done = true;
                 self.emit(UiEvent::TurnEnd);
                 if !self.audio.is_playing() && !self.ptt_down {
@@ -461,6 +525,7 @@ impl Session {
             }
             ServerEvent::ToolCall(calls) => {
                 self.touch();
+                self.generating = true;
                 for call in calls {
                     self.on_tool_call(live, call).await?;
                 }
@@ -560,6 +625,8 @@ impl Session {
         self.engaged_at = None;
         self.preroll.clear();
         self.turn_done = true;
+        self.generating = false;
+        self.drop_reply = false;
     }
 
     fn set_state(&mut self, state: AvatarState) {

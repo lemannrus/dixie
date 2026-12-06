@@ -1,3 +1,4 @@
+mod aec;
 mod audio;
 mod config;
 mod game;

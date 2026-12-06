@@ -502,6 +502,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "image",
+ "libc",
  "rustls",
  "serde",
  "serde_json",
