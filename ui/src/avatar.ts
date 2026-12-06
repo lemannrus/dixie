@@ -23,6 +23,9 @@ function el<K extends keyof SVGElementTagNameMap>(
   return node;
 }
 
+/** Cap redraws; 30 fps is plenty for a talking head and halves the cost. */
+const FPS = 30;
+
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
@@ -41,6 +44,8 @@ export class Avatar {
 
   private readonly root: SVGGElement;
   private readonly aura: SVGCircleElement;
+  private readonly auraGlow: SVGCircleElement;
+  private lastFrame = 0;
   private readonly antennaBall: SVGCircleElement;
   private readonly eyes: SVGEllipseElement[];
   private readonly mouthPath: SVGPathElement;
@@ -52,10 +57,10 @@ export class Avatar {
     const grad = el("radialGradient", { id: "skin", cx: "40%", cy: "35%", r: "75%" }, defs);
     el("stop", { offset: "0%", "stop-color": "#ffffff" }, grad);
     el("stop", { offset: "100%", "stop-color": "#dfe6f3" }, grad);
-    const glow = el("filter", { id: "glow", x: "-50%", y: "-50%", width: "200%", height: "200%" }, defs);
-    el("feGaussianBlur", { stdDeviation: 4 }, glow);
-
-    this.aura = el("circle", { cx: 100, cy: 108, r: 84, fill: "none", "stroke-width": 6, filter: "url(#glow)", opacity: 0.8 }, svg);
+    // Fake glow (wide faint stroke + thin bright one): an animated SVG blur filter
+    // costs a full re-blur every frame and starves games of GPU on the Deck.
+    this.auraGlow = el("circle", { cx: 100, cy: 108, r: 84, fill: "none", "stroke-width": 14, opacity: 0.18 }, svg);
+    this.aura = el("circle", { cx: 100, cy: 108, r: 84, fill: "none", "stroke-width": 4, opacity: 0.9 }, svg);
     this.root = el("g", {}, svg);
 
     el("line", { x1: 100, y1: 40, x2: 100, y2: 22, stroke: "#c3ccdc", "stroke-width": 4, "stroke-linecap": "round" }, this.root);
@@ -90,6 +95,9 @@ export class Avatar {
   }
 
   private frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    if (now - this.lastFrame < 1000 / FPS) return;
+    this.lastFrame = now;
     const t = now / 1000;
     const target = COLORS[this.state];
     this.color = target; // CSS transition handles smoothing
@@ -100,6 +108,8 @@ export class Avatar {
     const pulseSpeed = this.state === "listening" ? 6 : this.state === "thinking" ? 3 : 1.5;
     const pulse = 84 + Math.sin(t * pulseSpeed) * (this.state === "listening" ? 4 : 2) + this.mouth * 6;
     this.aura.setAttribute("r", pulse.toFixed(2));
+    this.auraGlow.setAttribute("r", pulse.toFixed(2));
+    this.auraGlow.style.stroke = this.color;
 
     // Gaze.
     const gazeTarget =
@@ -149,7 +159,5 @@ export class Avatar {
     }
 
     this.flash.setAttribute("opacity", now < this.flashUntil ? ((this.flashUntil - now) / 250 * 0.8).toFixed(2) : "0");
-
-    requestAnimationFrame(this.frame);
   };
 }
