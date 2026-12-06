@@ -9,13 +9,12 @@ import type { AvatarState } from "./protocol";
 
 /** Cap redraws; 30 fps is plenty for a talking head and halves the cost. */
 const FPS = 30;
+/** Strongest blend of the wide-open mouth layer (it looks like shouting at full). */
+const MAX_OPEN = 0.35;
 /** Layer pixel size (square). */
 const SRC = 640;
-/** Iris centres in layer pixels, for the eye glow. */
-const EYES: [number, number][] = [
-  [244, 210],
-  [404, 212],
-];
+/** Iris centre of the cybernetic eye in layer pixels (only that one glows). */
+const EYES: [number, number][] = [[404, 212]];
 
 const TINT: Record<AvatarState, string> = {
   connecting: "#8a8f98",
@@ -157,10 +156,11 @@ export class Avatar {
     }
 
     // Mouth: cross-fade closed -> half -> open by voice loudness.
-    const mouthTarget = state === "speaking" ? clamp(this.level * 1.4) : 0;
-    this.mouth += (mouthTarget - this.mouth) * (mouthTarget > this.mouth ? 0.6 : 0.3);
-    const half = clamp(this.mouth * 2.4);
-    const open = clamp((this.mouth - 0.45) * 2.2);
+    const mouthTarget = state === "speaking" ? clamp(this.level) : 0;
+    this.mouth += (mouthTarget - this.mouth) * (mouthTarget > this.mouth ? 0.5 : 0.3);
+    // Mostly the half-open mouth; the wide "ah" only shows faintly on loud peaks.
+    const half = clamp(this.mouth * 2);
+    const open = clamp((this.mouth - 0.7) * 1.6) * MAX_OPEN;
     if (half > 0.02) {
       ctx.globalAlpha = half;
       ctx.drawImage(L.mouthHalf, 0, 0);
