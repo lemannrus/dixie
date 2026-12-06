@@ -44,13 +44,13 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    pub async fn connect(cfg: &Config, mode: TalkMode, resume: Option<&str>) -> Result<Self> {
+    pub async fn connect(cfg: &Config, mode: TalkMode, resume: Option<&str>, context: &str) -> Result<Self> {
         let url = format!("{ENDPOINT}?key={}", cfg.api_key);
         let (ws, _) = connect_async(url.as_str())
             .await
             .context("cannot open WebSocket to Gemini Live")?;
         let mut session = Self { ws };
-        session.send(setup_message(cfg, mode, resume)).await?;
+        session.send(setup_message(cfg, mode, resume, context)).await?;
 
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
@@ -116,7 +116,8 @@ fn screenshot_declaration() -> Value {
     })
 }
 
-pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>) -> Value {
+/// `context` is appended to the system prompt (current game, spoiler level).
+pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context: &str) -> Value {
     let mut speech = serde_json::Map::new();
     if let Some(voice) = &cfg.voice {
         speech.insert(
@@ -147,7 +148,7 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>) -> Valu
     let mut setup = json!({
         "model": model,
         "generationConfig": generation,
-        "systemInstruction": { "parts": [{ "text": cfg.system_prompt }] },
+        "systemInstruction": { "parts": [{ "text": format!("{}{context}", cfg.system_prompt) }] },
         "tools": tools,
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
@@ -301,7 +302,7 @@ mod tests {
 
     #[test]
     fn setup_auto_mode() {
-        let m = setup_message(&test_config(), TalkMode::Auto, None);
+        let m = setup_message(&test_config(), TalkMode::Auto, None, "");
         let s = &m["setup"];
         assert_eq!(s["model"], "models/gemini-4-live");
         assert_eq!(s["generationConfig"]["responseModalities"][0], "AUDIO");
@@ -317,7 +318,7 @@ mod tests {
         let mut cfg = test_config();
         cfg.voice = Some("Kore".into());
         cfg.google_search = false;
-        let m = setup_message(&cfg, TalkMode::PushToTalk, Some("h1"));
+        let m = setup_message(&cfg, TalkMode::PushToTalk, Some("h1"), "\nSOMA");
         let s = &m["setup"];
         assert_eq!(s["realtimeInputConfig"]["automaticActivityDetection"]["disabled"], true);
         assert_eq!(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore");

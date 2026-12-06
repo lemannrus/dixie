@@ -1,6 +1,7 @@
 //! Local HTTP server: serves the avatar UI and a WebSocket for events/commands.
 
 use crate::config::TalkMode;
+use crate::game::{Game, Spoilers};
 use crate::protocol::{AvatarState, UiCommand, UiEvent};
 use anyhow::{Context, Result};
 use axum::{
@@ -23,6 +24,8 @@ pub struct Hub {
     pub state: watch::Receiver<AvatarState>,
     pub commands: mpsc::Sender<UiCommand>,
     pub mode: watch::Receiver<TalkMode>,
+    pub game: watch::Receiver<Option<Game>>,
+    pub spoilers: watch::Receiver<Spoilers>,
     pub model: String,
 }
 
@@ -59,7 +62,12 @@ async fn client(socket: WebSocket, hub: Hub) {
     let (mut tx, mut rx) = socket.split();
     let mut events = hub.events.subscribe();
 
-    let hello = UiEvent::Hello { mode: hub.mode.borrow().as_str().into(), model: hub.model.clone() };
+    let hello = UiEvent::Hello {
+        mode: hub.mode.borrow().as_str().into(),
+        model: hub.model.clone(),
+        game: hub.game.borrow().as_ref().map(|g| g.name.clone()),
+        spoilers: hub.spoilers.borrow().as_str().into(),
+    };
     let current = *hub.state.borrow();
     if !send_event(&mut tx, &hello).await || !send_event(&mut tx, &UiEvent::State { state: current }).await {
         return;

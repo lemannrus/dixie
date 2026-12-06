@@ -2,6 +2,7 @@
 
 use crate::audio::AudioHandle;
 use crate::config::{Config, ScreenshotDelivery, TalkMode};
+use crate::game::{self, Game, Spoilers};
 use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOOL};
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
@@ -21,6 +22,14 @@ const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Keep recording briefly after PTT release so the last word isn't clipped.
 const RELEASE_TAIL: Duration = Duration::from_millis(300);
 
+/// Runtime-switchable settings shared with the UI server and watchers.
+pub struct Controls {
+    pub mode_tx: watch::Sender<TalkMode>,
+    pub spoilers_tx: watch::Sender<Spoilers>,
+    pub game_rx: watch::Receiver<Option<Game>>,
+    pub ptt_selection: PttSelection,
+}
+
 enum Flow {
     Continue,
     Reconnect,
@@ -32,12 +41,17 @@ pub struct Session {
     events: broadcast::Sender<UiEvent>,
     state_tx: watch::Sender<AvatarState>,
     mode_tx: watch::Sender<TalkMode>,
+    spoilers_tx: watch::Sender<Spoilers>,
+    game_rx: watch::Receiver<Option<Game>>,
     ptt_selection: PttSelection,
     commands: mpsc::Receiver<UiCommand>,
     mic: mpsc::Receiver<Vec<i16>>,
     last_sent: std::time::Instant,
     state: AvatarState,
     mode: TalkMode,
+    spoilers: Spoilers,
+    /// Game or spoiler level changed: start a fresh session once the turn is over.
+    restart_pending: bool,
     resume_handle: Option<String>,
     ptt_down: bool,
     /// PTT released, still recording until this instant.
@@ -53,16 +67,20 @@ impl Session {
         audio: AudioHandle,
         events: broadcast::Sender<UiEvent>,
         state_tx: watch::Sender<AvatarState>,
-        mode_tx: watch::Sender<TalkMode>,
-        ptt_selection: PttSelection,
+        controls: Controls,
         commands: mpsc::Receiver<UiCommand>,
         mic: mpsc::Receiver<Vec<i16>>,
     ) -> Self {
+        let Controls { mode_tx, spoilers_tx, game_rx, ptt_selection } = controls;
         Self {
             ptt_selection,
             last_sent: std::time::Instant::now(),
             mode: cfg.mode,
+            spoilers: cfg.spoilers,
+            restart_pending: false,
             mode_tx,
+            spoilers_tx,
+            game_rx,
             cfg,
             audio,
             events,
@@ -83,7 +101,10 @@ impl Session {
         let mut backoff = Duration::from_secs(1);
         loop {
             self.set_state(AvatarState::Connecting);
-            match LiveSession::connect(&self.cfg, self.mode, self.resume_handle.as_deref()).await {
+            // Mark the current game as seen: it goes into this session's prompt.
+            let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers);
+            self.restart_pending = false;
+            match LiveSession::connect(&self.cfg, self.mode, self.resume_handle.as_deref(), &context).await {
                 Ok(mut live) => {
                     tracing::info!(
                         "connected to {} ({}, mode={})",
@@ -143,9 +164,20 @@ impl Session {
                         return Ok(());
                     }
                 }
+                Ok(()) = self.game_rx.changed() => {
+                    let name = self.game_rx.borrow().as_ref().map(|g| g.name.clone());
+                    self.emit(UiEvent::Game { name });
+                    self.restart_pending = true;
+                }
                 _ = tick.tick() => {
                     self.on_tick();
                     self.finish_release(live).await?;
+                    if self.restart_pending && self.is_quiet() {
+                        // New system prompt needs a new session (resuming keeps the old one).
+                        tracing::info!("context changed, starting a fresh session");
+                        self.resume_handle = None;
+                        return Ok(());
+                    }
                     if self.last_sent.elapsed() > KEEPALIVE {
                         // 20 ms of silence keeps an idle (push-to-talk) session alive.
                         live.send(gemini::audio_chunk(&[0i16; 320])).await?;
@@ -154,6 +186,11 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// No turn in progress: user not talking, Dixie not answering.
+    fn is_quiet(&self) -> bool {
+        !self.ptt_down && self.release_at.is_none() && self.turn_done && !self.audio.is_playing()
     }
 
     fn mic_open(&self) -> bool {
@@ -181,6 +218,17 @@ impl Session {
                 None => tracing::warn!("unknown mode `{mode}`"),
             },
             UiCommand::Log { message } => tracing::info!("[ui] {message}"),
+            UiCommand::SetSpoilers { level } => match Spoilers::parse(&level) {
+                Some(s) if s != self.spoilers => {
+                    tracing::info!("spoilers -> {}", s.as_str());
+                    self.spoilers = s;
+                    self.spoilers_tx.send_replace(s);
+                    self.emit(UiEvent::Spoilers { level: s.as_str().into() });
+                    self.restart_pending = true;
+                }
+                Some(_) => {}
+                None => tracing::warn!("unknown spoiler level `{level}`"),
+            },
             UiCommand::SetPttButton { button } => match PttButton::parse(&button) {
                 Some(b) => {
                     tracing::info!("PTT button -> {b:?}");

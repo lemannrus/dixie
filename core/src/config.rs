@@ -42,6 +42,8 @@ pub struct Config {
     pub language_code: Option<String>,
     pub system_prompt: String,
     pub google_search: bool,
+    /// Initial spoiler level; UIs can switch it at runtime.
+    pub spoilers: crate::game::Spoilers,
     /// Initial talk mode; UIs can switch it at runtime.
     pub mode: TalkMode,
     pub half_duplex: bool,
@@ -120,6 +122,11 @@ impl Config {
             system_prompt: var("DIXIE_SYSTEM_PROMPT").unwrap_or_else(|| DEFAULT_PROMPT.into()),
             google_search: flag("DIXIE_GOOGLE_SEARCH", true)?,
             mode,
+            spoilers: match var("DIXIE_SPOILERS") {
+                None => crate::game::Spoilers::Hints,
+                Some(s) => crate::game::Spoilers::parse(&s)
+                    .with_context(|| format!("DIXIE_SPOILERS: expected hints|direct, got `{s}`"))?,
+            },
             half_duplex: flag("DIXIE_HALF_DUPLEX", true)?,
             ptt_button: match var("DIXIE_PTT_BUTTON") {
                 None => crate::ptt_hid::PttButton::L4,
@@ -145,6 +152,7 @@ pub fn test_config() -> Config {
         system_prompt: "prompt".into(),
         google_search: true,
         mode: TalkMode::Auto,
+        spoilers: crate::game::Spoilers::Hints,
         half_duplex: true,
         ptt_button: crate::ptt_hid::PttButton::L4,
         listen_addr: "127.0.0.1:7777".parse().unwrap(),

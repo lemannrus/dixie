@@ -1,4 +1,4 @@
-import type { AvatarState, Role, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
+import type { AvatarState, Role, Spoilers, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
 import type { PttButton } from "./buttons";
 
 export const CORE_URL = "ws://127.0.0.1:7777/ws";
@@ -13,6 +13,8 @@ export interface Snapshot {
   connected: boolean;
   state: AvatarState;
   mode: TalkMode | null;
+  game: string | null;
+  spoilers: Spoilers | null;
   lines: Line[];
   screenshot: string | null;
   error: string | null;
@@ -35,19 +37,23 @@ export class DixieStore {
   /** Mode the core should be in; re-applied on every (re)connect. */
   desiredMode: TalkMode;
   desiredButton: PttButton;
+  desiredSpoilers: Spoilers;
 
   snap: Snapshot = {
     connected: false,
     state: "connecting",
     mode: null,
+    game: null,
+    spoilers: null,
     lines: [],
     screenshot: null,
     error: null,
   };
 
-  constructor(desiredMode: TalkMode, desiredButton: PttButton) {
+  constructor(desiredMode: TalkMode, desiredButton: PttButton, desiredSpoilers: Spoilers) {
     this.desiredMode = desiredMode;
     this.desiredButton = desiredButton;
+    this.desiredSpoilers = desiredSpoilers;
     this.open();
   }
 
@@ -67,6 +73,11 @@ export class DixieStore {
   setButton(button: PttButton): void {
     this.desiredButton = button;
     this.send({ type: "set_ptt_button", button });
+  }
+
+  setSpoilers(level: Spoilers): void {
+    this.desiredSpoilers = level;
+    this.send({ type: "set_spoilers", level });
   }
 
   setMode(mode: TalkMode): void {
@@ -125,12 +136,20 @@ export class DixieStore {
   private onEvent(ev: UiEvent): void {
     switch (ev.type) {
       case "hello":
-        this.update({ mode: ev.mode });
+        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
+        // Before set_mode: both restart the session, spoilers only once it's idle.
+        if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
         if (ev.mode !== this.desiredMode) this.send({ type: "set_mode", mode: this.desiredMode });
         break;
       case "mode":
         this.update({ mode: ev.mode });
+        break;
+      case "game":
+        this.update({ game: ev.name });
+        break;
+      case "spoilers":
+        this.update({ spoilers: ev.level });
         break;
       case "state":
         this.update({ state: ev.state });

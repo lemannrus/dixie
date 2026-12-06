@@ -9,7 +9,7 @@ import {
 import { definePlugin } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
-import type { AvatarState, TalkMode } from "./shared/protocol";
+import type { AvatarState, Spoilers, TalkMode } from "./shared/protocol";
 import { DixieStore, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
 
@@ -36,6 +36,12 @@ const settings = {
   },
   set button(v: PttButton) {
     localStorage.setItem("dixie.button", v);
+  },
+  get spoilers(): Spoilers {
+    return localStorage.getItem("dixie.spoilers") === "direct" ? "direct" : "hints";
+  },
+  set spoilers(v: Spoilers) {
+    localStorage.setItem("dixie.spoilers", v);
   },
 };
 
@@ -91,6 +97,13 @@ function Content({ s }: { s: DixieStore }) {
             {snap.connected && ptt && snap.state === "idle" ? ` · держи ${button}` : ""}
           </div>
         </PanelSectionRow>
+        {snap.connected && (
+          <PanelSectionRow>
+            <div style={{ textAlign: "center", fontSize: "12px", opacity: 0.6 }}>
+              {snap.game ? `🎮 ${snap.game}` : "игра не найдена"}
+            </div>
+          </PanelSectionRow>
+        )}
         {snap.error && (
           <PanelSectionRow>
             <div style={{ color: "#ff8b97", fontSize: "12px", wordBreak: "break-word" }}>⚠ {snap.error}</div>
@@ -145,6 +158,21 @@ function Content({ s }: { s: DixieStore }) {
             }}
           />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Без спойлеров"
+            description={
+              snap.spoilers === "direct" ? "Дикси сразу говорит решение" : "Сначала намёк, решение — если попросишь"
+            }
+            checked={snap.spoilers !== "direct"}
+            disabled={!snap.connected}
+            onChange={(on) => {
+              const level: Spoilers = on ? "hints" : "direct";
+              settings.spoilers = level;
+              s.setSpoilers(level);
+            }}
+          />
+        </PanelSectionRow>
         {ptt && (
           <PanelSectionRow>
             <DropdownItem
@@ -176,7 +204,7 @@ function DixieIcon() {
 }
 
 export default definePlugin(() => {
-  store = new DixieStore(settings.mode, settings.button);
+  store = new DixieStore(settings.mode, settings.button, settings.spoilers);
   const s = store;
   s.send({ type: "log", message: "plugin loaded" });
 

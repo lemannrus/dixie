@@ -49,6 +49,12 @@ function systemLine(text: string): void {
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
+let model = "";
+
+function showGame(game: string | null): void {
+  document.title = game ? `Дикси · 🎮 ${game}` : `Дикси · ${model}`;
+}
+
 function showMode(mode: TalkMode): void {
   pttBtn.hidden = mode !== "ptt";
   hintEl.hidden = mode === "ptt";
@@ -57,8 +63,14 @@ function showMode(mode: TalkMode): void {
 function onEvent(ev: UiEvent): void {
   switch (ev.type) {
     case "hello":
-      document.title = `Дикси · ${ev.model}`;
+      model = ev.model;
+      showGame(ev.game);
       showMode(ev.mode);
+      break;
+    case "game":
+      showGame(ev.name);
+      break;
+    case "spoilers":
       break;
     case "mode":
       showMode(ev.mode);
