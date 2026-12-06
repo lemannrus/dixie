@@ -27,4 +27,5 @@ export type UiCommand =
   | { type: "ptt"; down: boolean }
   | { type: "text"; text: string }
   | { type: "screenshot" }
-  | { type: "set_mode"; mode: TalkMode };
+  | { type: "set_mode"; mode: TalkMode }
+  | { type: "log"; message: string };

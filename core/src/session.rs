@@ -150,7 +150,9 @@ impl Session {
                 Some(_) => {}
                 None => tracing::warn!("unknown mode `{mode}`"),
             },
+            UiCommand::Log { message } => tracing::info!("[ui] {message}"),
             UiCommand::Ptt { down } if self.mode == TalkMode::PushToTalk => {
+                tracing::info!("PTT {}", if down { "down" } else { "up" });
                 if down && !self.ptt_down {
                     self.ptt_down = true;
                     self.audio.clear(); // barge-in

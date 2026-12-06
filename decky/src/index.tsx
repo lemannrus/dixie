@@ -182,7 +182,9 @@ export default definePlugin(() => {
     (down) => {
       if (s.snap.mode === "ptt") s.send({ type: "ptt", down });
     },
+    (message) => s.send({ type: "log", message }),
   );
+  s.send({ type: "log", message: "plugin loaded" });
 
   return {
     name: "Dixie",

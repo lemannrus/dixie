@@ -27,6 +27,7 @@ export class DixieStore {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private lineOpen = false;
+  private pendingLogs: UiCommand[] = [];
   private listeners = new Set<() => void>();
   /** Separate fast path: 30 Hz loudness shouldn't re-render React. */
   onLevel: ((v: number) => void) | null = null;
@@ -53,7 +54,11 @@ export class DixieStore {
   }
 
   send(cmd: UiCommand): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(cmd));
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(cmd));
+    } else if (cmd.type === "log" && this.pendingLogs.length < 50) {
+      this.pendingLogs.push(cmd); // diagnostics from before the core was reachable
+    }
   }
 
   setMode(mode: TalkMode): void {
@@ -87,6 +92,7 @@ export class DixieStore {
     ws.onopen = () => {
       this.retryMs = 1000;
       this.update({ connected: true, error: null });
+      for (const cmd of this.pendingLogs.splice(0)) ws.send(JSON.stringify(cmd));
     };
     ws.onmessage = (m) => {
       try {
