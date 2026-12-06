@@ -1,0 +1,14 @@
+[Unit]
+Description=Dixie voice assistant
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+WorkingDirectory=%h/dixie
+ExecStart=%h/dixie/dixie
+Environment=DIXIE_UI_DIR=ui
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -20,6 +20,6 @@ STAGE="$ROOT/dist/dixie"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp target/deck/release/dixie "$STAGE/"
 cp -R ui/dist "$STAGE/ui"
-cp .env.example deploy/deck/run.sh "$STAGE/"
+cp .env.example deploy/deck/run.sh deploy/deck/dixie.service deploy/deck/install-service.sh "$STAGE/"
 tar -C "$ROOT/dist" -czf "$ROOT/dist/dixie-deck.tar.gz" dixie
 ls -lh "$ROOT/dist/dixie-deck.tar.gz"

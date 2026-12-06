@@ -11,9 +11,10 @@ fn default_commands() -> Vec<&'static str> {
     if cfg!(target_os = "macos") {
         vec!["screencapture -x -t png {out}"]
     } else {
-        // Steam Deck Desktop Mode is KDE (spectacle). Gaming Mode (gamescope) needs
-        // DIXIE_SCREENSHOT_CMD for now — see README.
+        // Steam Deck Gaming Mode: ask the gamescope compositor directly (fails fast
+        // in Desktop Mode, where no gamescope socket exists). Desktop Mode is KDE.
         vec![
+            "GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-gamescope-0} timeout 8 gamescopectl screenshot {out}",
             "spectacle -b -n -f -o {out}",
             "grim {out}",
             "gnome-screenshot -f {out}",
