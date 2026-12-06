@@ -72,6 +72,7 @@ function onEvent(ev: UiEvent): void {
       showGame(ev.name);
       break;
     case "spoilers":
+    case "language":
       break;
     case "mode":
       showMode(ev.mode);

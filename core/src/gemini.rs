@@ -125,9 +125,6 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
             json!({ "prebuiltVoiceConfig": { "voiceName": voice } }),
         );
     }
-    if let Some(lang) = &cfg.language_code {
-        speech.insert("languageCode".into(), json!(lang));
-    }
 
     let mut generation = json!({ "responseModalities": ["AUDIO"] });
     if !speech.is_empty() {

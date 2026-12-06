@@ -25,12 +25,13 @@ pub enum Role {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
-    Hello { mode: String, model: String, game: Option<String>, spoilers: String },
+    Hello { mode: String, model: String, game: Option<String>, spoilers: String, language: String },
     Mode { mode: String },
     /// Running game title, or null when none is detected.
     Game { name: Option<String> },
     /// "hints" | "direct".
     Spoilers { level: String },
+    Language { language: String },
     State { state: AvatarState },
     /// Output voice loudness 0..1, ~30 Hz while it changes. Drives the mouth.
     Level { value: f32 },
@@ -55,6 +56,9 @@ pub enum UiCommand {
     SetPttButton { button: String },
     /// "hints" | "direct". Restarts the Gemini session (new system prompt).
     SetSpoilers { level: String },
+    SetLanguage { language: String },
+    /// In-game overlay: on/off and corner ("top-left" | "top-right" | "bottom-left" | "bottom-right").
+    SetOverlay { enabled: bool, corner: String },
     /// Diagnostics from a UI client, written to the core log.
     Log { message: String },
 }

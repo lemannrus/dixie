@@ -9,7 +9,7 @@ import {
 import { definePlugin } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
-import type { AvatarState, Spoilers, TalkMode } from "./shared/protocol";
+import type { AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
 import { DixieStore, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
 
@@ -29,7 +29,45 @@ const MODES: { data: TalkMode; label: string }[] = [
   { data: "auto", label: "Слушает всегда" },
 ];
 
+const CORNERS: { data: Corner; label: string }[] = [
+  { data: "top-right", label: "Справа сверху" },
+  { data: "top-left", label: "Слева сверху" },
+  { data: "bottom-right", label: "Справа снизу" },
+  { data: "bottom-left", label: "Слева снизу" },
+];
+
+const LANGUAGES: { data: Language; label: string }[] = [
+  { data: "auto", label: "Как я говорю" },
+  { data: "ru", label: "Русский" },
+  { data: "uk", label: "Українська" },
+  { data: "en", label: "English" },
+  { data: "de", label: "Deutsch" },
+  { data: "es", label: "Español" },
+  { data: "fr", label: "Français" },
+  { data: "pl", label: "Polski" },
+];
+
 const settings = {
+  get language(): Language {
+    const l = localStorage.getItem("dixie.language") as Language | null;
+    return l && LANGUAGES.some((x) => x.data === l) ? l : "auto";
+  },
+  set language(v: Language) {
+    localStorage.setItem("dixie.language", v);
+  },
+  get overlay(): boolean {
+    return localStorage.getItem("dixie.overlay") !== "0";
+  },
+  set overlay(v: boolean) {
+    localStorage.setItem("dixie.overlay", v ? "1" : "0");
+  },
+  get corner(): Corner {
+    const c = localStorage.getItem("dixie.corner") as Corner | null;
+    return c && CORNERS.some((x) => x.data === c) ? c : "top-right";
+  },
+  set corner(v: Corner) {
+    localStorage.setItem("dixie.corner", v);
+  },
   get mode(): TalkMode {
     const m = localStorage.getItem("dixie.mode") as TalkMode | null;
     return m && MODES.some((x) => x.data === m) ? m : "ptt";
@@ -92,6 +130,13 @@ function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
 function Content({ s }: { s: DixieStore }) {
   const snap = useSnapshot(s);
   const [button, setButton] = useState(settings.button);
+  const [overlay, setOverlay] = useState({ enabled: settings.overlay, corner: settings.corner });
+  const applyOverlay = (enabled: boolean, corner: Corner) => {
+    settings.overlay = enabled;
+    settings.corner = corner;
+    setOverlay({ enabled, corner });
+    s.setOverlay(enabled, corner);
+  };
   const ptt = snap.mode === "ptt";
 
   return (
@@ -177,6 +222,40 @@ function Content({ s }: { s: DixieStore }) {
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
+            label="Окно поверх игры"
+            description="Дикси в углу экрана, пока слушает или говорит"
+            checked={overlay.enabled}
+            disabled={!snap.connected}
+            onChange={(on) => applyOverlay(on, overlay.corner)}
+          />
+        </PanelSectionRow>
+        {overlay.enabled && (
+          <PanelSectionRow>
+            <DropdownItem
+              label="Угол"
+              rgOptions={CORNERS}
+              selectedOption={overlay.corner}
+              disabled={!snap.connected}
+              onChange={(o) => applyOverlay(true, o.data as Corner)}
+            />
+          </PanelSectionRow>
+        )}
+        <PanelSectionRow>
+          <DropdownItem
+            label="Язык ответов"
+            description="Сменится после текущего ответа"
+            rgOptions={LANGUAGES}
+            selectedOption={snap.language ?? settings.language}
+            disabled={!snap.connected}
+            onChange={(o) => {
+              const language = o.data as Language;
+              settings.language = language;
+              s.setLanguage(language);
+            }}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
             label="Без спойлеров"
             description={
               snap.spoilers === "direct" ? "Дикси сразу говорит решение" : "Сначала намёк, решение — если попросишь"
@@ -221,7 +300,8 @@ function DixieIcon() {
 }
 
 export default definePlugin(() => {
-  store = new DixieStore(settings.mode, settings.button, settings.spoilers);
+  store = new DixieStore(settings.mode, settings.button, settings.spoilers, settings.language);
+  store.overlay = { enabled: settings.overlay, corner: settings.corner };
   const s = store;
   s.send({ type: "log", message: "plugin loaded" });
 

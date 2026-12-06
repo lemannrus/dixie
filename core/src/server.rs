@@ -26,6 +26,7 @@ pub struct Hub {
     pub mode: watch::Receiver<TalkMode>,
     pub game: watch::Receiver<Option<Game>>,
     pub spoilers: watch::Receiver<Spoilers>,
+    pub language: watch::Receiver<crate::language::Language>,
     pub model: String,
 }
 
@@ -67,6 +68,7 @@ async fn client(socket: WebSocket, hub: Hub) {
         model: hub.model.clone(),
         game: hub.game.borrow().as_ref().map(|g| g.name.clone()),
         spoilers: hub.spoilers.borrow().as_str().into(),
+        language: hub.language.borrow().as_str().into(),
     };
     let current = *hub.state.borrow();
     if !send_event(&mut tx, &hello).await || !send_event(&mut tx, &UiEvent::State { state: current }).await {

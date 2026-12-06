@@ -3,6 +3,7 @@
 use crate::audio::AudioHandle;
 use crate::config::{Config, ScreenshotDelivery, TalkMode};
 use crate::game::{self, Game, Spoilers};
+use crate::language::Language;
 use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOOL};
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
@@ -31,8 +32,10 @@ const WAKE_PREROLL: usize = 2 * crate::audio::MIC_RATE as usize;
 pub struct Controls {
     pub mode_tx: watch::Sender<TalkMode>,
     pub spoilers_tx: watch::Sender<Spoilers>,
+    pub language_tx: watch::Sender<Language>,
     pub game_rx: watch::Receiver<Option<Game>>,
     pub ptt_selection: PttSelection,
+    pub overlay: crate::overlay::Control,
 }
 
 enum Flow {
@@ -47,14 +50,17 @@ pub struct Session {
     state_tx: watch::Sender<AvatarState>,
     mode_tx: watch::Sender<TalkMode>,
     spoilers_tx: watch::Sender<Spoilers>,
+    language_tx: watch::Sender<Language>,
     game_rx: watch::Receiver<Option<Game>>,
     ptt_selection: PttSelection,
+    overlay: crate::overlay::Control,
     commands: mpsc::Receiver<UiCommand>,
     mic: mpsc::Receiver<Vec<i16>>,
     last_sent: std::time::Instant,
     state: AvatarState,
     mode: TalkMode,
     spoilers: Spoilers,
+    language: Language,
     /// Game or spoiler level changed: start a fresh session once the turn is over.
     restart_pending: bool,
     resume_handle: Option<String>,
@@ -83,15 +89,18 @@ impl Session {
         commands: mpsc::Receiver<UiCommand>,
         mic: mpsc::Receiver<Vec<i16>>,
     ) -> Self {
-        let Controls { mode_tx, spoilers_tx, game_rx, ptt_selection } = controls;
+        let Controls { mode_tx, spoilers_tx, language_tx, game_rx, ptt_selection, overlay } = controls;
         Self {
             ptt_selection,
+            overlay,
             last_sent: std::time::Instant::now(),
             mode: cfg.mode,
             spoilers: cfg.spoilers,
+            language: cfg.language,
             restart_pending: false,
             mode_tx,
             spoilers_tx,
+            language_tx,
             game_rx,
             cfg,
             audio,
@@ -120,7 +129,8 @@ impl Session {
             self.set_state(AvatarState::Connecting);
             self.ensure_wake();
             // Mark the current game as seen: it goes into this session's prompt.
-            let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers);
+            let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers)
+                + &self.language.prompt();
             self.restart_pending = false;
             match LiveSession::connect(&self.cfg, self.mode, self.resume_handle.as_deref(), &context).await {
                 Ok(mut live) => {
@@ -339,6 +349,24 @@ impl Session {
                 }
                 Some(_) => {}
                 None => tracing::warn!("unknown spoiler level `{level}`"),
+            },
+            UiCommand::SetLanguage { language } => match Language::parse(&language) {
+                Some(l) if l != self.language => {
+                    tracing::info!("language -> {}", l.as_str());
+                    self.language = l;
+                    self.language_tx.send_replace(l);
+                    self.emit(UiEvent::Language { language: l.as_str().into() });
+                    self.restart_pending = true;
+                }
+                Some(_) => {}
+                None => tracing::warn!("unknown language `{language}`"),
+            },
+            UiCommand::SetOverlay { enabled, corner } => match crate::overlay::Corner::parse(&corner) {
+                Some(c) => {
+                    tracing::info!("overlay -> {} {corner}", if enabled { "on" } else { "off" });
+                    self.overlay.set(enabled, c);
+                }
+                None => tracing::warn!("unknown overlay corner `{corner}`"),
             },
             UiCommand::SetPttButton { button } => match PttButton::parse(&button) {
                 Some(b) => {

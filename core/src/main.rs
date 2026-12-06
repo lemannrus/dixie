@@ -1,6 +1,8 @@
 mod audio;
 mod config;
 mod game;
+mod language;
+mod overlay;
 mod gemini;
 mod protocol;
 mod ptt_hid;
@@ -47,7 +49,10 @@ async fn main() -> Result<()> {
     let (cmd_tx, cmd_rx) = mpsc::channel(32);
     let (mode_tx, mode_rx) = watch::channel(cfg.mode);
     let (spoilers_tx, spoilers_rx) = watch::channel(cfg.spoilers);
+    let (language_tx, language_rx) = watch::channel(cfg.language);
     let game_rx = game::spawn_watcher();
+    let overlay = overlay::Control::new(cfg.overlay, cfg.overlay_corner);
+    overlay::spawn(overlay.clone(), cfg.ui_dir.join("avatar"), cfg.overlay_size, state_rx.clone(), events.subscribe());
     let ptt_selection = ptt_hid::PttSelection::new(cfg.ptt_button);
     ptt_hid::spawn(ptt_selection.clone(), cmd_tx.clone());
 
@@ -58,6 +63,7 @@ async fn main() -> Result<()> {
         mode: mode_rx,
         game: game_rx.clone(),
         spoilers: spoilers_rx,
+        language: language_rx,
         model: cfg.model.clone(),
     };
     let server = tokio::spawn(server::serve(cfg.listen_addr, cfg.ui_dir.clone(), hub));
@@ -66,7 +72,7 @@ async fn main() -> Result<()> {
         audio,
         events,
         state_tx,
-        session::Controls { mode_tx, spoilers_tx, game_rx, ptt_selection },
+        session::Controls { mode_tx, spoilers_tx, language_tx, game_rx, ptt_selection, overlay },
         cmd_rx,
         mic_rx,
     );

@@ -1,4 +1,4 @@
-import type { AvatarState, Role, Spoilers, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
+import type { AvatarState, Corner, Language, Role, Spoilers, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
 import type { PttButton } from "./buttons";
 
 export const CORE_URL = "ws://127.0.0.1:7777/ws";
@@ -15,6 +15,7 @@ export interface Snapshot {
   mode: TalkMode | null;
   game: string | null;
   spoilers: Spoilers | null;
+  language: Language | null;
   lines: Line[];
   screenshot: string | null;
   error: string | null;
@@ -38,6 +39,8 @@ export class DixieStore {
   desiredMode: TalkMode;
   desiredButton: PttButton;
   desiredSpoilers: Spoilers;
+  desiredLanguage: Language;
+  overlay: { enabled: boolean; corner: Corner } = { enabled: true, corner: "top-right" };
 
   snap: Snapshot = {
     connected: false,
@@ -45,15 +48,17 @@ export class DixieStore {
     mode: null,
     game: null,
     spoilers: null,
+    language: null,
     lines: [],
     screenshot: null,
     error: null,
   };
 
-  constructor(desiredMode: TalkMode, desiredButton: PttButton, desiredSpoilers: Spoilers) {
+  constructor(desiredMode: TalkMode, desiredButton: PttButton, desiredSpoilers: Spoilers, desiredLanguage: Language) {
     this.desiredMode = desiredMode;
     this.desiredButton = desiredButton;
     this.desiredSpoilers = desiredSpoilers;
+    this.desiredLanguage = desiredLanguage;
     this.open();
   }
 
@@ -75,9 +80,19 @@ export class DixieStore {
     this.send({ type: "set_ptt_button", button });
   }
 
+  setOverlay(enabled: boolean, corner: Corner): void {
+    this.overlay = { enabled, corner };
+    this.send({ type: "set_overlay", enabled, corner });
+  }
+
   setSpoilers(level: Spoilers): void {
     this.desiredSpoilers = level;
     this.send({ type: "set_spoilers", level });
+  }
+
+  setLanguage(language: Language): void {
+    this.desiredLanguage = language;
+    this.send({ type: "set_language", language });
   }
 
   setMode(mode: TalkMode): void {
@@ -136,10 +151,12 @@ export class DixieStore {
   private onEvent(ev: UiEvent): void {
     switch (ev.type) {
       case "hello":
-        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers });
+        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers, language: ev.language });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
-        // Before set_mode: both restart the session, spoilers only once it's idle.
+        this.send({ type: "set_overlay", ...this.overlay });
+        // Before set_mode: both restart the session, these only once it's idle.
         if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
+        if (ev.language !== this.desiredLanguage) this.send({ type: "set_language", language: this.desiredLanguage });
         if (ev.mode !== this.desiredMode) this.send({ type: "set_mode", mode: this.desiredMode });
         break;
       case "mode":
@@ -150,6 +167,9 @@ export class DixieStore {
         break;
       case "spoilers":
         this.update({ spoilers: ev.level });
+        break;
+      case "language":
+        this.update({ language: ev.language });
         break;
       case "state":
         this.update({ state: ev.state });

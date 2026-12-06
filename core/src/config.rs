@@ -44,7 +44,8 @@ pub struct Config {
     pub api_key: String,
     pub model: String,
     pub voice: Option<String>,
-    pub language_code: Option<String>,
+    /// Initial reply language; UIs can switch it at runtime.
+    pub language: crate::language::Language,
     pub system_prompt: String,
     pub google_search: bool,
     /// Initial spoiler level; UIs can switch it at runtime.
@@ -61,6 +62,10 @@ pub struct Config {
     pub wake_threshold: f32,
     /// After the wake word, keep listening until this long without speech.
     pub wake_idle: std::time::Duration,
+    /// In-game overlay (gamescope): portrait in a corner while Dixie is active.
+    pub overlay: bool,
+    pub overlay_corner: crate::overlay::Corner,
+    pub overlay_size: u32,
     pub screenshot_cmd: Option<String>,
     pub screenshot_max_width: u32,
     pub screenshot_delivery: ScreenshotDelivery,
@@ -71,7 +76,7 @@ pub const DEFAULT_MODEL: &str = "gemini-4-live";
 const DEFAULT_PROMPT: &str = "\
 Ты — Дикси, дружелюбный голосовой ИИ-компаньон геймера. Пользователь чаще всего играет \
 (например, на Steam Deck) и говорит с тобой голосом. Отвечай коротко и по делу, живым \
-разговорным языком, на языке пользователя (по умолчанию русский). Твой ответ озвучивается, \
+разговорным языком. Твой ответ озвучивается, \
 поэтому не используй списки, markdown, ссылки и эмодзи.\n\
 Когда пользователь просит посмотреть на экран, спрашивает куда идти, что делать дальше, \
 что это за предмет или враг, или застрял — вызови инструмент take_screenshot и отвечай, \
@@ -129,7 +134,11 @@ impl Config {
             api_key,
             model: var("DIXIE_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
             voice: var("DIXIE_VOICE"),
-            language_code: var("DIXIE_LANGUAGE"),
+            language: match var("DIXIE_LANGUAGE") {
+                None => crate::language::Language::Auto,
+                Some(s) => crate::language::Language::parse(&s)
+                    .with_context(|| format!("DIXIE_LANGUAGE: expected auto|ru|uk|en|de|es|fr|pl, got `{s}`"))?,
+            },
             system_prompt: var("DIXIE_SYSTEM_PROMPT").unwrap_or_else(|| DEFAULT_PROMPT.into()),
             google_search: flag("DIXIE_GOOGLE_SEARCH", true)?,
             mode,
@@ -151,6 +160,17 @@ impl Config {
                 Some(s) => s.parse().context("DIXIE_WAKE_THRESHOLD must be a number like 0.25")?,
                 None => 0.25,
             },
+            overlay: flag("DIXIE_OVERLAY", true)?,
+            overlay_corner: match var("DIXIE_OVERLAY_CORNER") {
+                None => crate::overlay::Corner::TopRight,
+                Some(s) => crate::overlay::Corner::parse(&s).with_context(|| {
+                    format!("DIXIE_OVERLAY_CORNER: expected top-left|top-right|bottom-left|bottom-right, got `{s}`")
+                })?,
+            },
+            overlay_size: match var("DIXIE_OVERLAY_SIZE") {
+                Some(s) => s.parse().context("DIXIE_OVERLAY_SIZE must be pixels, e.g. 180")?,
+                None => 180,
+            },
             wake_idle: std::time::Duration::from_secs(match var("DIXIE_WAKE_IDLE_SECS") {
                 Some(s) => s.parse().context("DIXIE_WAKE_IDLE_SECS must be a whole number of seconds")?,
                 None => 10,
@@ -168,7 +188,7 @@ pub fn test_config() -> Config {
         api_key: "test".into(),
         model: DEFAULT_MODEL.into(),
         voice: None,
-        language_code: None,
+        language: crate::language::Language::Auto,
         system_prompt: "prompt".into(),
         google_search: true,
         mode: TalkMode::Auto,
@@ -180,6 +200,9 @@ pub fn test_config() -> Config {
         wake_model: "models/kws-ru".into(),
         wake_threshold: 0.25,
         wake_idle: std::time::Duration::from_secs(10),
+        overlay: true,
+        overlay_corner: crate::overlay::Corner::TopRight,
+        overlay_size: 180,
         screenshot_cmd: None,
         screenshot_max_width: 1280,
         screenshot_delivery: ScreenshotDelivery::ClientContent,
