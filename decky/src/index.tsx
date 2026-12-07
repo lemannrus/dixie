@@ -17,13 +17,14 @@ import {
 import { callable, definePlugin } from "@decky/api";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
-import type { AvatarSpec, AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
+import type { AvatarSpec, AvatarState, Corner, Language, Personality, Spoilers, TalkMode } from "./shared/protocol";
 import { CORE_HTTP, DixieStore, GameStats, KeyStatus, MemoryStatus, PairingStatus, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
 import { Strings, steamLang, strings } from "./i18n";
 
 const MODES: TalkMode[] = ["ptt", "wake", "auto"];
 const CORNERS: Corner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
+const PERSONALITIES: Personality[] = ["avatar", "friendly", "sarcastic", "tactical", "cozy"];
 
 /** Answer languages; "auto" is labelled per interface language. */
 const LANGUAGES: { data: Language; label: string }[] = [
@@ -64,6 +65,13 @@ const settings = {
   },
   set voice(v: string) {
     localStorage.setItem("dixie.voice", v);
+  },
+  get personality(): Personality {
+    const p = localStorage.getItem("dixie.personality") as Personality | null;
+    return p && PERSONALITIES.includes(p) ? p : "avatar";
+  },
+  set personality(v: Personality) {
+    localStorage.setItem("dixie.personality", v);
   },
   get language(): Language {
     const l = localStorage.getItem("dixie.language") as Language | null;
@@ -304,6 +312,20 @@ function Content({ s }: { s: DixieStore }) {
                 const voice = o.data as string;
                 settings.voice = voice;
                 s.setVoice(voice);
+              }}
+            />
+          </Field>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label={T.personality} description={T.personalityDesc} childrenLayout="below" childrenContainerWidth="max">
+            <Dropdown
+              rgOptions={PERSONALITIES.map((p) => ({ data: p, label: T.personalities[p] }))}
+              selectedOption={snap.personality ?? settings.personality}
+              disabled={!snap.connected}
+              onChange={(o) => {
+                const p = o.data as Personality;
+                settings.personality = p;
+                s.setPersonality(p);
               }}
             />
           </Field>
@@ -747,6 +769,7 @@ export default definePlugin(() => {
   store = new DixieStore(settings.mode, settings.button, settings.spoilers, settings.language);
   store.overlay = { enabled: settings.overlay, corner: settings.corner };
   store.desiredVoice = settings.voice;
+  store.desiredPersonality = settings.personality;
   store.desiredAvatar = settings.avatar;
   store.uiLanguage = steamLang();
   const s = store;

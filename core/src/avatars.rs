@@ -70,6 +70,9 @@ pub struct Manifest {
     /// Per-state colour overrides ("#rrggbb"), e.g. {"idle": "#7ad7ff"}.
     #[serde(default)]
     pub tint: BTreeMap<String, String>,
+    /// Optional default personality prompt used when the panel's Personality is "Match avatar".
+    #[serde(default)]
+    pub personality: Option<String>,
 }
 
 /// One valid pack found on disk.
@@ -202,6 +205,11 @@ fn check(m: &Manifest) -> Result<()> {
         }
         if !valid_color(color) {
             bail!("`tint.{state}`: expected #rrggbb, got `{color}`");
+        }
+    }
+    if let Some(p) = &m.personality {
+        if p.trim().is_empty() || p.len() > 240 {
+            bail!("`personality` must be 1-240 characters");
         }
     }
     Ok(())

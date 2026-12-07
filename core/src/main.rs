@@ -10,6 +10,7 @@ mod memory;
 mod overlay;
 mod i18n;
 mod pairing;
+mod personality;
 mod gemini;
 mod protocol;
 mod ptt_hid;
@@ -60,6 +61,7 @@ async fn main() -> Result<()> {
     let (spoilers_tx, spoilers_rx) = watch::channel(cfg.spoilers);
     let (language_tx, language_rx) = watch::channel(cfg.language);
     let (voice_tx, voice_rx) = watch::channel(cfg.voice.clone());
+    let (personality_tx, personality_rx) = watch::channel(cfg.personality);
     let (key_tx, key_rx) = watch::channel(cfg.api_key.as_deref().map(apikey::hint));
     if cfg.api_key.is_none() {
         tracing::warn!("no Gemini API key yet: enter it in the Decky panel or set GEMINI_API_KEY in .env");
@@ -91,6 +93,7 @@ async fn main() -> Result<()> {
         language: language_rx,
         key: key_rx,
         voice: voice_rx,
+        personality: personality_rx,
         avatar: avatar_rx,
         avatars: avatars.clone(),
         allowed_origins: Arc::new(server::allowed_origins(cfg.listen_addr, &cfg.allowed_origins)),
@@ -107,6 +110,7 @@ async fn main() -> Result<()> {
             spoilers_tx,
             language_tx,
             voice_tx,
+            personality_tx,
             key_tx,
             game_rx,
             ptt_selection,

@@ -58,6 +58,8 @@ pub struct Config {
     pub pair_port: u16,
     pub model: String,
     pub voice: Option<String>,
+    /// Initial assistant personality; UIs can switch it at runtime.
+    pub personality: crate::personality::Personality,
     /// Initial reply language; UIs can switch it at runtime.
     pub language: crate::language::Language,
     pub system_prompt: String,
@@ -182,6 +184,11 @@ impl Config {
                     .map_err(|()| anyhow::anyhow!("DIXIE_VOICE: unknown voice `{s}` (Kore, Puck, Zephyr, …)"))?
                     .map(String::from),
             },
+            personality: match var("DIXIE_PERSONALITY") {
+                None => crate::personality::Personality::Avatar,
+                Some(s) => crate::personality::Personality::parse(&s)
+                    .with_context(|| format!("DIXIE_PERSONALITY: expected avatar|friendly|sarcastic|tactical|cozy, got `{s}`"))?,
+            },
             language: match var("DIXIE_LANGUAGE") {
                 None => crate::language::Language::Auto,
                 Some(s) => crate::language::Language::parse(&s)
@@ -245,6 +252,7 @@ pub fn test_config() -> Config {
         pair_port: 7778,
         model: DEFAULT_MODEL.into(),
         voice: None,
+        personality: crate::personality::Personality::Avatar,
         language: crate::language::Language::Auto,
         system_prompt: "prompt".into(),
         google_search: true,

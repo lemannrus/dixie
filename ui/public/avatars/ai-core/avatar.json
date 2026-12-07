@@ -20,5 +20,6 @@
   "tint": {
     "idle": "#ff9a3c",
     "speaking": "#ffcc55"
-  }
+  },
+  "personality": "Crisp mechanical AI core \u2014 precise, analytical, with subtle dry sci-fi wit (Portal-style), never wordy."
 }

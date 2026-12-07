@@ -25,7 +25,7 @@ pub enum Role {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
-    Hello { mode: String, model: String, game: Option<String>, spoilers: String, language: String, voice: Option<String> },
+    Hello { mode: String, model: String, game: Option<String>, spoilers: String, language: String, voice: Option<String>, personality: String },
     Mode { mode: String },
     /// Running game title, or null when none is detected.
     Game { name: Option<String> },
@@ -34,6 +34,8 @@ pub enum UiEvent {
     Language { language: String },
     /// Prebuilt voice name, null = model default.
     Voice { voice: Option<String> },
+    /// "avatar" | "friendly" | "sarcastic" | "tactical" | "cozy".
+    Personality { personality: String },
     State { state: AvatarState },
     /// Output voice loudness 0..1, ~30 Hz while it changes. Drives the mouth.
     Level { value: f32 },
@@ -75,6 +77,8 @@ pub enum UiCommand {
         #[serde(default)]
         quiet: bool,
     },
+    /// "avatar" | "friendly" | "sarcastic" | "tactical" | "cozy". Restarts the session.
+    SetPersonality { personality: String },
     /// In-game overlay: on/off and corner ("top-left" | "top-right" | "bottom-left" | "bottom-right").
     SetOverlay { enabled: bool, corner: String },
     /// Avatar pack id (folder name). Answer: `avatar` event.

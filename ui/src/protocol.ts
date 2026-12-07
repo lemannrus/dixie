@@ -17,6 +17,8 @@ export type Spoilers = "hints" | "direct";
 
 export type Language = "auto" | "ru" | "uk" | "en" | "de" | "es" | "fr" | "pl";
 
+export type Personality = "avatar" | "friendly" | "sarcastic" | "tactical" | "cozy";
+
 export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 /** An avatar pack as the core describes it (core/src/avatars.rs, docs/avatars.md). */
@@ -57,12 +59,14 @@ export type UiEvent =
       language: Language;
       /** Null = model default. Older cores omit it. */
       voice?: string | null;
+      personality?: Personality;
     }
   | { type: "mode"; mode: TalkMode }
   | { type: "game"; name: string | null }
   | { type: "spoilers"; level: Spoilers }
   | { type: "language"; language: Language }
   | { type: "voice"; voice: string | null }
+  | { type: "personality"; personality: Personality }
   | { type: "state"; state: AvatarState }
   | { type: "level"; value: number }
   | { type: "transcript"; role: Role; text: string }
@@ -83,6 +87,7 @@ export type UiCommand =
   | { type: "set_spoilers"; level: Spoilers }
   | { type: "set_language"; language: Language }
   | { type: "set_voice"; voice: string; quiet?: boolean }
+  | { type: "set_personality"; personality: Personality }
   | { type: "set_overlay"; enabled: boolean; corner: Corner }
   | { type: "set_avatar"; id: string }
   | { type: "set_api_key"; key: string }

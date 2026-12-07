@@ -59,7 +59,7 @@ The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is load
 - **Call her** (panel → *Activation*): by **button** (hold L4, or R4 / L5 / R5), by **voice** ("Dixie, …"), or **always listening**
 - **By voice:** a high beep means she's listening. Keep talking without her name; after 10 s of silence a low beep and she goes to sleep. Say "Dixie" to interrupt her while she's talking
 - **By button:** hold it, wait for the short beep, talk, release
-- **Panel:** status, collapsible conversation history, screenshot preview, settings: avatar, voice (30 Gemini voices), activation, overlay & corner, answer language, spoilers, memory, key
+- **Panel:** status, collapsible conversation history, screenshot preview, settings: avatar, voice (30 Gemini voices, automatic grammatical gender), personality (*Match avatar*, Friendly, Sarcastic, Tactical, Cozy), activation, overlay & corner, answer language, spoilers, memory, key
 - **Avatars:** pick from 5 built-in portraits under *Avatar* (Dixie, Neko Operator, Retro Hardcore, Lovecraft, AI Core). Community packs are welcome: make one and send a pull request, see [docs/avatars.md](docs/avatars.md)
 
 ## Privacy

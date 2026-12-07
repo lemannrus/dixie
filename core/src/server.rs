@@ -34,6 +34,7 @@ pub struct Hub {
     /// Hint (`…abcd`) of the Gemini key in use, None = no key.
     pub key: watch::Receiver<Option<String>>,
     pub voice: watch::Receiver<Option<String>>,
+    pub personality: watch::Receiver<crate::personality::Personality>,
     /// Selected avatar pack id.
     pub avatar: watch::Receiver<Option<String>>,
     pub avatars: crate::avatars::Library,
@@ -162,6 +163,7 @@ async fn client(socket: WebSocket, hub: Hub) {
         spoilers: hub.spoilers.borrow().as_str().into(),
         language: hub.language.borrow().as_str().into(),
         voice: hub.voice.borrow().clone(),
+        personality: hub.personality.borrow().as_str().into(),
     };
     let current = *hub.state.borrow();
     let hint = hub.key.borrow().clone();

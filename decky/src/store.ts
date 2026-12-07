@@ -4,6 +4,7 @@ import type {
   AvatarState,
   Corner,
   Language,
+  Personality,
   Role,
   Spoilers,
   TalkMode,
@@ -144,6 +145,7 @@ export interface Snapshot {
   language: Language | null;
   /** "" = model default, null = not reported yet. */
   voice: string | null;
+  personality: Personality | null;
   lines: Line[];
   screenshot: string | null;
   error: string | null;
@@ -179,6 +181,7 @@ export class DixieStore {
   desiredLanguage: Language;
   /** "" = model default. */
   desiredVoice = "";
+  desiredPersonality: Personality = "avatar";
   uiLanguage: "en" | "uk" | "zh" | "es" | "de" | "ja" = "en";
   /** Avatar pack id; "" = whatever the core picked. */
   desiredAvatar = "";
@@ -192,6 +195,7 @@ export class DixieStore {
     spoilers: null,
     language: null,
     voice: null,
+    personality: null,
     lines: [],
     screenshot: null,
     error: null,
@@ -285,6 +289,11 @@ export class DixieStore {
   setVoice(voice: string): void {
     this.desiredVoice = voice;
     this.send({ type: "set_voice", voice });
+  }
+
+  setPersonality(personality: Personality): void {
+    this.desiredPersonality = personality;
+    this.send({ type: "set_personality", personality });
   }
 
   setMode(mode: TalkMode): void {
@@ -423,7 +432,14 @@ export class DixieStore {
   private onEvent(ev: UiEvent): void {
     switch (ev.type) {
       case "hello":
-        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers, language: ev.language, voice: ev.voice ?? "" });
+        this.update({
+          mode: ev.mode,
+          game: ev.game,
+          spoilers: ev.spoilers,
+          language: ev.language,
+          voice: ev.voice ?? "",
+          personality: ev.personality ?? "avatar",
+        });
         this.send({ type: "set_ui_language", language: this.uiLanguage });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
         this.send({ type: "set_overlay", ...this.overlay });
@@ -432,6 +448,9 @@ export class DixieStore {
         if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
         if (ev.language !== this.desiredLanguage) this.send({ type: "set_language", language: this.desiredLanguage });
         if ((ev.voice ?? "") !== this.desiredVoice) this.send({ type: "set_voice", voice: this.desiredVoice, quiet: true });
+        if ((ev.personality ?? "avatar") !== this.desiredPersonality) {
+          this.send({ type: "set_personality", personality: this.desiredPersonality });
+        }
         this.send({ type: "get_memory" });
         this.infoSentFor = null; // a restarted core has forgotten it
         void this.pollGame();
@@ -451,6 +470,9 @@ export class DixieStore {
         break;
       case "voice":
         this.update({ voice: ev.voice ?? "" });
+        break;
+      case "personality":
+        this.update({ personality: ev.personality });
         break;
       case "state":
         this.update({

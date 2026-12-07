@@ -70,6 +70,7 @@ ui/public/avatars/<id>/
 | `eyes` | Optional, up to 4 `[x, y]` points in layer pixels (0–640): each gets a soft glow in the state colour. Use it for a glowing / cybernetic eye; leave it out for ordinary eyes. |
 | `max_open` | Optional, 0–1, default 0.35: how strongly `mouth_open` shows at the loudest. Raise it if your wide-mouth patch looks good. |
 | `tint` | Optional per-state colours (`#rrggbb`) for the frame and eye glow. States: `connecting`, `idle`, `listening`, `thinking`, `looking`, `speaking`, `error`. Defaults: idle amber, listening cyan, thinking violet, looking yellow, speaking orange, error red. |
+| `personality` | Optional 1–240 character description of the character's speaking style (used when the panel's **Personality** is set to *Match avatar*). |
 
 ## Making the layers
 

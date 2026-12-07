@@ -30,7 +30,7 @@ SIZE = 640
 MAX_LAYER_KB = 256
 MAX_TOTAL_KB = 768
 LAYERS = ("base", "mouth_half", "mouth_open", "eyes_closed", "glow")
-FIELDS = {"format", "name", "author", "license", "url", "layers", "eyes", "max_open", "tint"}
+FIELDS = {"format", "name", "author", "license", "url", "layers", "eyes", "max_open", "tint", "personality"}
 STATES = ("connecting", "idle", "listening", "thinking", "looking", "speaking", "error")
 # Extra files a pack may carry besides the manifest and its layers.
 ALLOWED_EXTRA = {"README.md", "LICENSE", "LICENSE.txt"}
@@ -89,6 +89,11 @@ def check(pack: Path) -> tuple[list[str], list[str], dict]:
                 errors.append(f"`tint`: unknown state `{state}` (expected {', '.join(STATES)})")
             elif not (isinstance(color, str) and COLOR_RE.match(color)):
                 errors.append(f"`tint.{state}`: expected #rrggbb")
+
+    if "personality" in m:
+        p = m["personality"]
+        if not isinstance(p, str) or not p.strip() or len(p) > 240:
+            errors.append("`personality` must be a 1-240 character string")
 
     layers = m.get("layers")
     if not isinstance(layers, dict) or "base" not in layers:

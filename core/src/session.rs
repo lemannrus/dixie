@@ -5,6 +5,7 @@ use crate::audio::AudioHandle;
 use crate::config::{Config, ScreenshotDelivery, TalkMode};
 use crate::game::{self, Game, Spoilers};
 use crate::language::Language;
+use crate::personality::Personality;
 use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOOL};
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
@@ -39,6 +40,7 @@ pub struct Controls {
     pub spoilers_tx: watch::Sender<Spoilers>,
     pub language_tx: watch::Sender<Language>,
     pub voice_tx: watch::Sender<Option<String>>,
+    pub personality_tx: watch::Sender<Personality>,
     /// Hint of the key in use (see `apikey::hint`), None = no key.
     pub key_tx: watch::Sender<Option<String>>,
     pub game_rx: watch::Receiver<Option<Game>>,
@@ -70,6 +72,7 @@ pub struct Session {
     language_tx: watch::Sender<Language>,
     key_tx: watch::Sender<Option<String>>,
     voice_tx: watch::Sender<Option<String>>,
+    personality_tx: watch::Sender<Personality>,
     /// Voice just switched: have Dixie say something in it once reconnected.
     greet_pending: bool,
     /// Language of key errors and other messages the panel shows verbatim.
@@ -98,6 +101,7 @@ pub struct Session {
     mode: TalkMode,
     spoilers: Spoilers,
     language: Language,
+    personality: Personality,
     /// Game or spoiler level changed: start a fresh session once the turn is over.
     restart_pending: bool,
     resume_handle: Option<String>,
@@ -140,6 +144,7 @@ impl Session {
             spoilers_tx,
             language_tx,
             voice_tx,
+            personality_tx,
             key_tx,
             game_rx,
             ptt_selection,
@@ -149,6 +154,7 @@ impl Session {
         } = controls;
         Self {
             voice_tx,
+            personality_tx,
             greet_pending: false,
             ui_lang: crate::i18n::UiLang::default(),
             memory: memory::Store::new(cfg.memory_dir.clone()),
@@ -169,6 +175,7 @@ impl Session {
             mode: cfg.mode,
             spoilers: cfg.spoilers,
             language: cfg.language,
+            personality: cfg.personality,
             restart_pending: false,
             mode_tx,
             spoilers_tx,
@@ -641,6 +648,17 @@ fn is_session_expired(msg: &str) -> bool {
                 Ok(_) => {}
                 Err(()) => tracing::warn!("unknown voice `{voice}`"),
             },
+            UiCommand::SetPersonality { personality } => match Personality::parse(&personality) {
+                Some(p) if p != self.personality => {
+                    tracing::info!("personality -> {}", p.as_str());
+                    self.personality = p;
+                    self.personality_tx.send_replace(p);
+                    self.emit(UiEvent::Personality { personality: p.as_str().into() });
+                    self.restart_pending = true;
+                }
+                Some(_) => {}
+                None => tracing::warn!("unknown personality `{personality}`"),
+            },
             UiCommand::SetOverlay { enabled, corner } => match crate::overlay::Corner::parse(&corner) {
                 Some(c) => {
                     tracing::info!("overlay -> {} {corner}", if enabled { "on" } else { "off" });
@@ -654,6 +672,9 @@ fn is_session_expired(msg: &str) -> bool {
                         tracing::info!("avatar -> {id}");
                         self.overlay.set_avatar(Some(pack));
                         self.avatar_tx.send_replace(Some(id));
+                        if self.personality == Personality::Avatar {
+                            self.restart_pending = true;
+                        }
                     }
                     Some(_) => {}
                     None => tracing::warn!("unknown or broken avatar `{id}`"),
@@ -737,6 +758,7 @@ fn is_session_expired(msg: &str) -> bool {
             | UiCommand::SetSpoilers { .. }
             | UiCommand::SetLanguage { .. }
             | UiCommand::SetVoice { .. }
+            | UiCommand::SetPersonality { .. }
             | UiCommand::SetOverlay { .. }
             | UiCommand::SetAvatar { .. }
             | UiCommand::StartPairing
@@ -995,9 +1017,18 @@ fn is_session_expired(msg: &str) -> bool {
         let _ = self.events.send(ev);
     }
 
-    /// System prompt additions: game, spoilers, language, game details, memory notes.
+    /// System prompt additions: personality, voice gender, game, spoilers, language, game details, memory notes.
     async fn build_context(&mut self, game: Option<&Game>) -> String {
-        let mut context = game::context_prompt(game, self.spoilers) + &self.language.prompt(self.ui_lang);
+        let avatar_personality = self
+            .avatar_tx
+            .borrow()
+            .as_deref()
+            .and_then(|id| self.avatars.find(id))
+            .and_then(|p| p.manifest.personality);
+        let mut context = self.personality.prompt(avatar_personality.as_deref())
+            + crate::voice::gender_prompt(self.cfg.voice.as_deref())
+            + &game::context_prompt(game, self.spoilers)
+            + &self.language.prompt(self.ui_lang);
         if let Some(g) = game {
             let store = self.store_info(g.appid).await;
             context += &crate::gameinfo::prompt(self.client_infos.get(&g.appid), store.as_ref());
