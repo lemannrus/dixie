@@ -234,7 +234,15 @@ impl Session {
                     self.reset_turn();
                     match result {
                         Ok(()) => continue, // goAway: reconnect right away with the resume handle
-                        Err(e) => self.report_error(format!("{e:#}")),
+                        Err(e) => {
+                            let message = format!("{e:#}");
+                            if Self::is_session_expired(&message) {
+                                tracing::info!("Gemini session expired, reconnecting fresh");
+                                self.resume_handle = None;
+                                continue;
+                            }
+                            self.report_error(message);
+                        }
                     }
                 }
                 Err(e) => {
@@ -244,6 +252,11 @@ impl Session {
                         tracing::error!("{message}");
                         self.api_key = None;
                         self.publish_key(apikey::explain_error(&message, self.ui_lang).map(Into::into));
+                        continue;
+                    }
+                    if self.resume_handle.is_some() && Self::is_session_expired(&message) {
+                        tracing::info!("resume handle expired, starting a fresh session");
+                        self.resume_handle = None;
                         continue;
                     }
                     self.report_error(apikey::explain_error(&message, self.ui_lang).map(Into::into).unwrap_or(message));
@@ -256,7 +269,12 @@ impl Session {
         }
     }
 
-    /// Returns Ok(()) when a reconnect is wanted (server goAway or talk-mode change).
+    /// Gemini Live closes expired/evicted sessions with 1008; silently start a fresh one.
+fn is_session_expired(msg: &str) -> bool {
+    msg.contains("1008") && msg.contains("session not found or expired")
+}
+
+/// Returns Ok(()) when a reconnect is wanted (server goAway or talk-mode change).
     async fn drive(&mut self, live: &mut LiveSession) -> Result<()> {
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

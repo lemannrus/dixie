@@ -17,13 +17,28 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - **Remembers.** After a conversation she writes a short note per game (where you are, what you're stuck on) and picks it up next time. Stored locally; can be turned off or wiped in the panel.
 - **Stays out of the way.** A small portrait in the corner while she's active, hidden after a few seconds of silence. Spoiler-free hints by default.
 
+## What you can ask
+
+**In-game**
+- *"Dixie, look at my inventory — which of these two weapons is better for my build?"* — takes a screenshot, reads the stats on screen and compares them.
+- *"I'm stuck on this puzzle, give me a hint without spoiling the answer."* — looks at the screen and gives a nudge first (spoiler-free by default).
+- *"How do I beat this boss? What's its weakness?"* — checks the running game and searches guides if needed.
+- *"What achievements am I close to unlocking here?"* — reads your unlocked and locked achievements (never spoiling hidden ones).
+- *"Remind me what I was doing last time I played this."* — recalls her per-game notes from previous sessions.
+
+**In Steam**
+- *"Dixie, launch Hades."* — finds the installed game and starts it.
+- *"Find co-op roguelikes under $15 that run well on Steam Deck."* — searches the Steam store with prices, discounts and Deck compatibility.
+- *"What's on sale right now similar to Hollow Knight?"* — checks store tags, reviews and current discounts, and can open the store page on your Deck.
+- *"How many hours do I have in Path of Exile 2?"* — reads your playtime from Steam.
+
 ## Requirements
 
 - Steam Deck (or another SteamOS / Linux PC with gamescope) with [Decky Loader](https://decky.xyz)
 - A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Usage is billed by Google under your key's plan; see [Gemini API pricing](https://ai.google.dev/pricing)
 - Wi-Fi
 
-**Languages:** the panel is in English or Russian (it follows Steam's language; change it under *Interface language*). Dixie answers in the language you speak, or one you pick: English, Russian, Ukrainian, German, Spanish, French, Polish. The "Dixie" wake word is detected by a Russian speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
+**Languages:** the panel is in English or Russian (automatically following Steam's UI language). Dixie answers in the language you speak, or one you pick: English, Russian, Ukrainian, German, Spanish, French, Polish. The "Dixie" wake word is detected by a Russian speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
 
 ## Install
 
@@ -41,11 +56,11 @@ The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is load
 
 ## Use
 
-- **Call her** (panel → how to call Dixie): by **button** (hold L4, or R4 / L5 / R5), by **voice** ("Dixie, …"), or **always listening**
+- **Call her** (panel → *Activation*): by **button** (hold L4, or R4 / L5 / R5), by **voice** ("Dixie, …"), or **always listening**
 - **By voice:** a high beep means she's listening. Keep talking without her name; after 10 s of silence a low beep and she goes to sleep. Say "Dixie" to interrupt her while she's talking
 - **By button:** hold it, wait for the short beep, talk, release
-- **Panel:** status, the last lines of the conversation, screenshot preview, settings: voice (30 Gemini voices), avatar, answer language, spoilers, overlay corner, memory, key
-- **Avatars:** pick a portrait in the panel under *Avatar*. Community packs are welcome: make one and send a pull request, see [docs/avatars.md](docs/avatars.md)
+- **Panel:** status, collapsible conversation history, screenshot preview, settings: avatar, voice (30 Gemini voices), activation, overlay & corner, answer language, spoilers, memory, key
+- **Avatars:** pick from 5 built-in portraits under *Avatar* (Dixie, Neko Operator, Retro Hardcore, Lovecraft, AI Core). Community packs are welcome: make one and send a pull request, see [docs/avatars.md](docs/avatars.md)
 
 ## Privacy
 

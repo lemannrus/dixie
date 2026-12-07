@@ -453,7 +453,10 @@ export class DixieStore {
         this.update({ voice: ev.voice ?? "" });
         break;
       case "state":
-        this.update({ state: ev.state });
+        this.update({
+          state: ev.state,
+          ...(ev.state === "idle" || ev.state === "listening" || ev.state === "speaking" ? { error: null } : {}),
+        });
         break;
       case "level":
         this.onLevel?.(ev.value);
