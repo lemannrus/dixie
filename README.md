@@ -1,5 +1,9 @@
 # Dixie
 
+[![Release](https://img.shields.io/github/v/release/lemannrus/dixie)](https://github.com/lemannrus/dixie/releases/latest)
+[![CI](https://github.com/lemannrus/dixie/actions/workflows/ci.yml/badge.svg)](https://github.com/lemannrus/dixie/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A voice AI companion for games on the Steam Deck, built on the Google Gemini Live API.
 Hold a back button or say "Dixie", ask out loud, and she answers out loud, while you keep playing.
 

@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a crash, audio issue, or UI problem on Steam Deck / Linux
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Dixie in Quick Access
+        2. Set activation to ...
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: dixie-version
+    attributes:
+      label: Dixie version
+      placeholder: e.g. v0.2.1
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: e.g. Steam Deck OLED, SteamOS 3.6, Decky Loader 3.x
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Core logs (optional)
+      description: Paste relevant lines from `~/homebrew/logs/Dixie/dixie.log` (never include your API key).
+      render: text

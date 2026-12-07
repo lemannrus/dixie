@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement, new integration, or UI language
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like Dixie to do?
+      description: Describe the use case while playing on Steam Deck.
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional context
+      description: Any details, mockups, or examples.
