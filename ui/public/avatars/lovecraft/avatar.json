@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "Lovecraft",
+  "author": "lemannrus",
+  "license": "MIT",
+  "layers": {
+    "base": "base.webp",
+    "mouth_half": "mouth-half.webp",
+    "mouth_open": "mouth-open.webp",
+    "eyes_closed": "eyes-closed.webp",
+    "glow": "glow.webp"
+  },
+  "eyes": [
+    [
+      335,
+      310
+    ],
+    [
+      182,
+      309
+    ]
+  ],
+  "max_open": 0.95,
+  "tint": {
+    "idle": "#38f2a8",
+    "speaking": "#b86bff"
+  }
+}

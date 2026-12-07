@@ -1,13 +1,14 @@
 {
   "name": "dixie-decky",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Dixie voice assistant panel for Decky Loader",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "sync": "mkdir -p src/shared && cp ../ui/src/avatar.ts ../ui/src/protocol.ts src/shared/",
     "build": "pnpm run sync && rollup -c",
-    "watch": "pnpm run sync && rollup -c -w"
+    "watch": "pnpm run sync && rollup -c -w",
+    "test": "node --test tests/*.test.ts"
   },
   "pnpm": {
     "peerDependencyRules": {

@@ -82,7 +82,7 @@ export type UiCommand =
   | { type: "set_ptt_button"; button: "L4" | "R4" | "L5" | "R5" }
   | { type: "set_spoilers"; level: Spoilers }
   | { type: "set_language"; language: Language }
-  | { type: "set_voice"; voice: string }
+  | { type: "set_voice"; voice: string; quiet?: boolean }
   | { type: "set_overlay"; enabled: boolean; corner: Corner }
   | { type: "set_avatar"; id: string }
   | { type: "set_api_key"; key: string }

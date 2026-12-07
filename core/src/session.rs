@@ -607,16 +607,18 @@ impl Session {
                 Some(_) => {}
                 None => tracing::warn!("unknown language `{language}`"),
             },
-            UiCommand::SetVoice { voice } => match crate::voice::parse(&voice) {
+            UiCommand::SetVoice { voice, quiet } => match crate::voice::parse(&voice) {
                 Ok(v) if v != self.cfg.voice.as_deref() => {
                     tracing::info!("voice -> {}", v.unwrap_or("default"));
                     let v = v.map(String::from);
-                    // Voice lives in the session setup: fresh session, then a sample phrase.
+                    // Voice lives in the session setup: fresh session, then an optional sample phrase.
                     Arc::make_mut(&mut self.cfg).voice = v.clone();
                     self.voice_tx.send_replace(v.clone());
                     self.emit(UiEvent::Voice { voice: v });
                     self.restart_pending = true;
-                    self.greet_pending = true;
+                    if !quiet {
+                        self.greet_pending = true;
+                    }
                 }
                 Ok(_) => {}
                 Err(()) => tracing::warn!("unknown voice `{voice}`"),

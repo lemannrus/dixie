@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "Neko Operator",
+  "author": "lemannrus",
+  "license": "MIT",
+  "layers": {
+    "base": "base.webp",
+    "mouth_half": "mouth-half.webp",
+    "mouth_open": "mouth-open.webp",
+    "eyes_closed": "eyes-closed.webp",
+    "glow": "glow.webp"
+  },
+  "max_open": 0.85,
+  "tint": {
+    "idle": "#ff4fd8",
+    "speaking": "#3ff0ff"
+  }
+}

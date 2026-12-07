@@ -69,7 +69,12 @@ pub enum UiCommand {
     SetSpoilers { level: String },
     SetLanguage { language: String },
     /// Prebuilt voice name ("Kore", …), "" = model default. Restarts the session.
-    SetVoice { voice: String },
+    /// `quiet`: skip the sample phrase (used when re-applying saved settings on reconnect).
+    SetVoice {
+        voice: String,
+        #[serde(default)]
+        quiet: bool,
+    },
     /// In-game overlay: on/off and corner ("top-left" | "top-right" | "bottom-left" | "bottom-right").
     SetOverlay { enabled: bool, corner: String },
     /// Avatar pack id (folder name). Answer: `avatar` event.

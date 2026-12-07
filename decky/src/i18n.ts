@@ -3,7 +3,6 @@
  * user picks one in the panel; Dixie's answer language is a separate setting.
  */
 export type UiLang = "en" | "ru";
-export type UiLangSetting = "auto" | UiLang;
 
 const en = {
   name: "Dixie",
@@ -21,12 +20,12 @@ const en = {
   holdButton: (b: string) => `hold ${b}`,
   sayName: "say “Dixie”",
   noGame: "no game detected",
+  chatShow: (n: number) => `💬 History (${n})`,
+  chatHide: "Hide history",
   minutes: (n: number) => `${n} min`,
   hours: (n: number) => `${n} h`,
 
-  controls: "Controls",
-  showScreen: "📸 Show the screen",
-  callHow: "How to call Dixie",
+  callHow: "Activation",
   modes: { ptt: "Button", wake: "Voice: “Dixie”", auto: "Always listening" },
   modeWake: "Say “Dixie, …”. The mic stays open, about 2% CPU",
   modeAuto: "Dixie hears everything, including game audio",
@@ -40,10 +39,10 @@ const en = {
   corner: "Corner",
   corners: { "top-right": "Top right", "top-left": "Top left", "bottom-right": "Bottom right", "bottom-left": "Bottom left" },
   answerLang: "Answer language",
-  answerLangDesc: "Applies after the current answer",
+  answerLangDesc: "Applies after this answer",
   answerAuto: "Same as mine",
   voice: "Voice",
-  voiceDesc: "Applies after the current answer; Dixie says a line in the new voice",
+  voiceDesc: "Applies after this answer",
   voiceDefault: "Default",
   moods: {
     Zephyr: "bright", Kore: "firm", Leda: "youthful", Aoede: "breezy", Callirrhoe: "easy-going",
@@ -57,22 +56,20 @@ const en = {
   noSpoilers: "No spoilers",
   spoilersHints: "A hint first, the solution if you ask",
   spoilersDirect: "Dixie gives the solution right away",
-  uiLang: "Interface language",
-  uiLangAuto: "As in Steam",
 
   memory: "Memory",
   remember: "Remember conversations",
   rememberDesc: "Notes per game: where you are, what you're stuck on, which hints you already got",
   about: (game: string | null) => (game ? `about “${game}”` : "outside games"),
   memoryEmpty: (about: string) => `Nothing yet ${about}. Notes appear a couple of minutes after a conversation.`,
-  memoryShow: (about: string) => `🧠 What Dixie remembers ${about}`,
-  memoryHide: "Hide notes",
+  memoryShow: "🧠 Notes",
+  memoryHide: "Hide",
   updated: "updated",
   today: "today",
   yesterday: "yesterday",
   daysAgo: (n: number) => `${n} days ago`,
   forget: "Forget",
-  forgetAbout: (about: string) => `Forget ${about}`,
+  forgetAbout: "Forget",
   forgetNotesTitle: "Forget the notes?",
   forgetNotesDesc: (about: string) => `Dixie will forget everything she remembers ${about}.`,
   cancel: "Cancel",
@@ -94,8 +91,8 @@ const en = {
   pasteKeyDesc: "From Google AI Studio: AIza… or AQ.…",
   checking: "Checking…",
   save: "Save",
-  changeKey: "Change key",
-  forgetKey: "Forget key",
+  changeKey: "Change",
+  forgetKey: "Forget",
   forgetKeyTitle: "Forget the Gemini key?",
   forgetKeyDesc: "Dixie goes quiet until you enter a key again.",
   pairingStarting: "Preparing the link…",
@@ -123,12 +120,12 @@ const ru: Strings = {
   holdButton: (b) => `держи ${b}`,
   sayName: "скажи «Дикси»",
   noGame: "игра не найдена",
+  chatShow: (n) => `💬 История (${n})`,
+  chatHide: "Скрыть историю",
   minutes: (n) => `${n} мин`,
   hours: (n) => `${n} ч`,
 
-  controls: "Управление",
-  showScreen: "📸 Показать экран",
-  callHow: "Как звать Дикси",
+  callHow: "Активация",
   modes: { ptt: "Кнопкой", wake: "Голосом: «Дикси»", auto: "Слушает всегда" },
   modeWake: "Скажи «Дикси, …». Микрофон открыт всегда, около 2% CPU",
   modeAuto: "Дикси слышит всё, включая звук игры",
@@ -142,10 +139,10 @@ const ru: Strings = {
   corner: "Угол",
   corners: { "top-right": "Справа сверху", "top-left": "Слева сверху", "bottom-right": "Справа снизу", "bottom-left": "Слева снизу" },
   answerLang: "Язык ответов",
-  answerLangDesc: "Сменится после текущего ответа",
+  answerLangDesc: "Сменится после ответа",
   answerAuto: "Как я говорю",
   voice: "Голос",
-  voiceDesc: "Сменится после текущего ответа, Дикси скажет фразу новым голосом",
+  voiceDesc: "Сменится после ответа",
   voiceDefault: "По умолчанию",
   moods: {
     Zephyr: "яркий", Kore: "уверенный", Leda: "юный", Aoede: "лёгкий", Callirrhoe: "спокойный",
@@ -159,22 +156,20 @@ const ru: Strings = {
   noSpoilers: "Без спойлеров",
   spoilersHints: "Сначала намёк, решение — если попросишь",
   spoilersDirect: "Дикси сразу говорит решение",
-  uiLang: "Язык интерфейса",
-  uiLangAuto: "Как в Steam",
 
   memory: "Память",
   remember: "Помнить разговоры",
   rememberDesc: "Заметки по каждой игре: где ты, на чём застрял, какие подсказки уже были",
   about: (game) => (game ? `про «${game}»` : "вне игр"),
   memoryEmpty: (about) => `Пока пусто ${about}. Заметки появятся через пару минут после разговора.`,
-  memoryShow: (about) => `🧠 Что Дикси помнит ${about}`,
-  memoryHide: "Скрыть заметки",
+  memoryShow: "🧠 Заметки",
+  memoryHide: "Скрыть",
   updated: "обновлено",
   today: "сегодня",
   yesterday: "вчера",
   daysAgo: (n) => `${n} дн. назад`,
   forget: "Забыть",
-  forgetAbout: (about) => `Забыть ${about}`,
+  forgetAbout: "Забыть",
   forgetNotesTitle: "Забыть заметки?",
   forgetNotesDesc: (about) => `Дикси забудет всё, что помнит ${about}.`,
   cancel: "Отмена",
@@ -196,8 +191,8 @@ const ru: Strings = {
   pasteKeyDesc: "Из Google AI Studio: AIza… или AQ.…",
   checking: "Проверяю…",
   save: "Сохранить",
-  changeKey: "Сменить ключ",
-  forgetKey: "Забыть ключ",
+  changeKey: "Сменить",
+  forgetKey: "Забыть",
   forgetKeyTitle: "Забыть ключ Gemini?",
   forgetKeyDesc: "Дикси замолчит, пока не введёшь ключ снова.",
   pairingStarting: "Готовлю ссылку…",
@@ -214,10 +209,6 @@ export function steamLang(): UiLang {
   const w = window as unknown as { LocalizationManager?: { m_rgLocalesToUse?: string[] } };
   const loc = w.LocalizationManager?.m_rgLocalesToUse?.[0] ?? navigator.language ?? "en";
   return loc.toLowerCase().startsWith("ru") ? "ru" : "en";
-}
-
-export function resolveLang(setting: UiLangSetting): UiLang {
-  return setting === "auto" ? steamLang() : setting;
 }
 
 export function strings(lang: UiLang): Strings {

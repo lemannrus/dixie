@@ -7,9 +7,11 @@
     "base": "base.webp",
     "mouth_half": "mouth-half.webp",
     "mouth_open": "mouth-open.webp",
-    "eyes_closed": "eyes-closed.webp",
-    "glow": "glow.webp"
+    "eyes_closed": "eyes-closed.webp"
   },
-  "eyes": [[404, 212]],
-  "max_open": 0.35
+  "max_open": 0.7,
+  "tint": {
+    "idle": "#ffb347",
+    "speaking": "#ff9a3c"
+  }
 }

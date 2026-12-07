@@ -272,9 +272,19 @@ export class Avatar {
     ctx.fillStyle = v;
     ctx.fillRect(0, 0, SRC, SRC);
     ctx.strokeStyle = tint;
-    ctx.globalAlpha = state === "listening" ? 0.5 + Math.sin(t * 5) * 0.3 : 0.35;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, SRC - 6, SRC - 6);
+    ctx.globalAlpha = state === "listening" ? 0.5 + Math.sin(t * 5) * 0.3 : 0.45;
+    const lw = 10;
+    const pad = lw / 2;
+    const r = SRC * 0.08 - pad;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(pad + r, pad);
+    ctx.arcTo(SRC - pad, pad, SRC - pad, SRC - pad, r);
+    ctx.arcTo(SRC - pad, SRC - pad, pad, SRC - pad, r);
+    ctx.arcTo(pad, SRC - pad, pad, pad, r);
+    ctx.arcTo(pad, pad, SRC - pad, pad, r);
+    ctx.closePath();
+    ctx.stroke();
     ctx.globalAlpha = 1;
     if (now < this.flashUntil) {
       ctx.fillStyle = `rgba(255,255,255,${(((this.flashUntil - now) / 250) * 0.8).toFixed(2)})`;

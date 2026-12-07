@@ -73,14 +73,59 @@ ui/public/avatars/<id>/
 
 ## Making the layers
 
-1. Make the base picture: head and shoulders, face roughly centred, square.
-2. Make the variants **as edits of that picture**, not as new generations: eyes closed, mouth slightly open, mouth wide open. Most image editors and AI tools have an "edit / inpaint this area" mode that keeps the rest of the picture intact.
-3. Crop all of them identically to 640×640.
-4. For each variant, keep only the changed area (mouth, eyelids) and erase the rest with a soft brush (20–30 px feather), so the patch blends into `base`.
-5. For `glow`, keep only the bright light sources on transparency. A good shortcut is selecting by colour and brightness.
-6. Export WebP (or PNG) and write `avatar.json`.
+The best results come from **real edited stills** of one character (using Midjourney Editor `Vary Region`, Photoshop Generative Fill, or any inpainting tool) rather than painting effects on top. Generating each expression from scratch causes the head to shift by several pixels and "jump" during speech and blinking.
 
-[`tools/avatar/build_assets.py`](../tools/avatar/build_assets.py) is the script that built Dixie's own pack from four AI stills. It does the alignment, feathered patches and glow extraction automatically. Its crop and mask positions are tuned for Dixie, so copy it and adjust the constants for your pictures.
+### 1. Generate the base portrait
+
+Aim for a square (`--ar 1:1`) head-and-shoulders framing with the face centred, mouth and eyes unobstructed by hair or hands, and a dark background that blends into the vignette.
+
+Append a framing tail like this to your character/style prompt in Midjourney:
+
+```text
+, head and shoulders portrait, facing straight forward, centered face, eye-level camera, looking directly at viewer, neutral calm expression, eyes open, mouth gently closed, unobstructed face and lips, dark moody background, clean rim lighting, sharp focus --ar 1:1
+```
+
+> **Tip:** If your favourite generation already has slightly parted lips, keep it as `talk.png` and inpaint the closed mouth as `base.png` instead.
+
+### 2. Create the 3 expression variants (Inpaint / `Vary Region`)
+
+Open the base image in **Midjourney Editor (`Vary Region`)** (or another inpaint tool) and brush **only** the region that should change:
+
+- **`talk.png` (`mouth_half`, brush only the mouth):**
+  ```text
+  mouth slightly open speaking softly, natural relaxed lips, matching skin texture and lighting
+  ```
+- **`open.png` (`mouth_open`, brush the mouth and chin):**
+  ```text
+  mouth open mid-speech, jaw slightly lowered, natural lips and teeth, matching lighting
+  ```
+- **`blink.png` (`eyes_closed`, brush only the eyes and eyelids — avoid nearby glowing implants or hair):**
+  ```text
+  both eyes gently closed mid-blink, relaxed natural eyelids and eyelashes, matching lighting
+  ```
+
+For non-human characters, adapt the same idea to their anatomy:
+- **Robots / AI cores** (see `ui/public/avatars/ai-core/`): a closing camera-aperture shutter for `eyes_closed`, and a brightening iris/core flare for `mouth_half` and `mouth_open`.
+- **Mechanical skulls** (see `ui/public/avatars/retro-hardcore/`): hinged jaw drop for speech, darkened LED socket / closed optic shutter for blinking.
+- **Creatures** (see `ui/public/avatars/lovecraft/`): parted tentacles or glowing maw for speech, reptilian eyelids for blinking.
+
+### 3. Align, cut feathered patches, and export
+
+1. **Check alignment first.** AI editors sometimes shift or scale the whole image by 1–3% (10–20 px). Before cutting patches, align `talk`, `open`, and `blink` onto `base` using fixed landmarks (nose bridge, forehead, implants). [`tools/avatar/build_assets.py`](../tools/avatar/build_assets.py) includes a correlation-based `--search` aligner you can copy and adapt.
+2. **Crop identically to 640×640.** Centre the character in the square and leave a little breathing room at the bottom if a jaw drops down in `open.png`.
+3. **Cut soft-edged patches.** For `mouth-half`, `mouth-open`, and `eyes-closed`, keep only the changed region and feather the alpha mask (Gaussian blur ~14–24 px) so it blends invisibly into `base`.
+4. **Optional `glow` layer.** Keep only the bright neon/LED pixels on transparency (selecting by hue and high brightness works well). Skip `glow` on photorealistic portraits where warm light reflects onto skin — additive (`lighter`) blending during speech can overexpose the face.
+5. **Save as WebP** (quality ~82–85 keeps most packs around 90–250 KB) and write `avatar.json`.
+
+### Built-in examples
+
+Look at the existing packs under `ui/public/avatars/` for reference:
+
+- `dixie` — photorealistic portrait (aligned MJ edits, no `glow`)
+- `neko-operator` — stylized anime character with cyan/magenta `glow`
+- `retro-hardcore` — mechanical skull with hinged jaw, optic shutter blink, green `glow` and `eyes` glow point
+- `lovecraft` — eldritch creature with parted tentacles/maw, reptilian blink, and bioluminescent `glow`
+- `ai-core` — mechanical AI sphere with aperture-shutter blink and voice-reactive lens flare
 
 ## Check and preview
 

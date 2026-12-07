@@ -1,7 +1,11 @@
 import {
   ButtonItem,
   ConfirmModal,
+  DialogButton,
+  Dropdown,
   DropdownItem,
+  Field,
+  Focusable,
   Navigation,
   PanelSection,
   PanelSectionRow,
@@ -16,7 +20,7 @@ import { Avatar } from "./shared/avatar";
 import type { AvatarSpec, AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
 import { CORE_HTTP, DixieStore, GameStats, KeyStatus, MemoryStatus, PairingStatus, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
-import { Strings, UiLangSetting, resolveLang, strings } from "./i18n";
+import { Strings, steamLang, strings } from "./i18n";
 
 const MODES: TalkMode[] = ["ptt", "wake", "auto"];
 const CORNERS: Corner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
@@ -48,8 +52,6 @@ function voiceOptions(T: Strings): { data: string; label: string }[] {
   const label = (sign: string) => (v: string) => ({ data: v, label: `${sign} ${v} · ${T.moods[v] ?? ""}` });
   return [{ data: "", label: T.voiceDefault }, ...FEMALE_VOICES.map(label("♀")), ...MALE_VOICES.map(label("♂"))];
 }
-
-const UI_LANGS: UiLangSetting[] = ["auto", "en", "ru"];
 
 /** Strings of the current interface language, set by Content. */
 const TContext = createContext<Strings>(strings("en"));
@@ -110,13 +112,6 @@ const settings = {
   set spoilers(v: Spoilers) {
     localStorage.setItem("dixie.spoilers", v);
   },
-  get uiLang(): UiLangSetting {
-    const l = localStorage.getItem("dixie.uiLang") as UiLangSetting | null;
-    return l && UI_LANGS.includes(l) ? l : "auto";
-  },
-  set uiLang(v: UiLangSetting) {
-    localStorage.setItem("dixie.uiLang", v);
-  },
 };
 
 let store: DixieStore | null = null;
@@ -128,7 +123,9 @@ function useSnapshot(s: DixieStore): Snapshot {
 }
 
 const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
-const AVATAR_PX = 96;
+const AVATAR_PX = 104;
+const SP = { xs: 4, sm: 8, md: 12 } as const;
+const ELLIPSIS = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
 function AvatarView({ s, state, pack }: { s: DixieStore; state: AvatarState; pack: AvatarSpec | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -153,16 +150,16 @@ function AvatarView({ s, state, pack }: { s: DixieStore; state: AvatarState; pac
   return (
     <canvas
       ref={canvasRef}
-      style={{ width: AVATAR_PX, height: AVATAR_PX, flexShrink: 0, display: "block", borderRadius: "10px" }}
+      style={{ width: AVATAR_PX, height: AVATAR_PX, flexShrink: 0, display: "block", borderRadius: "8%" }}
     />
   );
 }
 
 function Content({ s }: { s: DixieStore }) {
   const snap = useSnapshot(s);
-  const [uiLang, setUiLang] = useState(settings.uiLang);
-  const T = strings(resolveLang(uiLang));
+  const T = strings(steamLang());
   const [button, setButton] = useState(settings.button);
+  const [chatOpen, setChatOpen] = useState(false);
   const [overlay, setOverlay] = useState({ enabled: settings.overlay, corner: settings.corner });
   const applyOverlay = (enabled: boolean, corner: Corner) => {
     settings.overlay = enabled;
@@ -173,20 +170,49 @@ function Content({ s }: { s: DixieStore }) {
   const ptt = snap.mode === "ptt";
   // Unknown (old core / not connected yet) counts as "has a key": don't nag.
   const hasKey = snap.key?.set ?? true;
+  const tone = statusTone(snap);
+  const label = statusText(T, snap);
+  const hint = statusHint(T, snap, button);
+  const stats = snap.game ? statsText(T, snap.stats) : "";
 
   return (
     <TContext.Provider value={T}>
+      <style>{`@keyframes dixie-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }`}</style>
       <PanelSection>
         <PanelSectionRow>
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: SP.md, paddingBottom: SP.md }}>
             <AvatarView s={s} state={snap.state} pack={snap.avatar} />
-            <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
-              <div style={{ fontSize: "15px" }}>{statusText(T, snap, button)}</div>
-              {snap.connected && hasKey && (
-                <div style={{ fontSize: "12px", opacity: 0.6, wordBreak: "break-word" }}>
-                  {snap.game ? `🎮 ${snap.game}` : T.noGame}
-                  {snap.game && statsText(T, snap.stats)}
-                </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: SP.xs, minWidth: 0, flex: 1 }}>
+              <div
+                title={snap.game && hint ? `${label} · ${hint}` : label}
+                style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "15px", minWidth: 0 }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: tone.color,
+                    flexShrink: 0,
+                    animation: tone.pulse ? "dixie-pulse 1.2s ease-in-out infinite" : undefined,
+                  }}
+                />
+                <span style={{ ...ELLIPSIS, minWidth: 0 }}>{label}</span>
+              </div>
+              {snap.connected && hasKey && snap.game && (
+                <>
+                  <div title={snap.game} style={{ fontSize: "12px", opacity: 0.6, ...ELLIPSIS }}>
+                    🎮 {snap.game}
+                  </div>
+                  {stats && <div style={{ fontSize: "12px", opacity: 0.6, ...ELLIPSIS }}>{stats}</div>}
+                </>
+              )}
+              {snap.connected && hasKey && !snap.game && (
+                <>
+                  {hint && <div style={{ fontSize: "12px", opacity: 0.75, ...ELLIPSIS }}>{hint}</div>}
+                  <div style={{ fontSize: "12px", opacity: 0.6, ...ELLIPSIS }}>{T.noGame}</div>
+                </>
               )}
             </div>
           </div>
@@ -194,34 +220,48 @@ function Content({ s }: { s: DixieStore }) {
         {!snap.connected && <CoreProblem />}
         {snap.error && (
           <PanelSectionRow>
-            <div style={{ color: "#ff8b97", fontSize: "12px", wordBreak: "break-word" }}>⚠ {snap.error}</div>
+            <div style={{ color: "#ff8b97", fontSize: "12px", wordBreak: "break-word", marginTop: SP.sm }}>
+              ⚠ {snap.error}
+            </div>
           </PanelSectionRow>
         )}
         {snap.lines.length > 0 && (
-          <PanelSectionRow>
-            <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px" }}>
-              {snap.lines.map((l, i) => (
-                <div
-                  key={i}
-                  style={{
-                    alignSelf: l.role === "user" ? "flex-end" : "flex-start",
-                    background: l.role === "user" ? "#2a3350" : "#1f3a4d",
-                    padding: "4px 8px",
-                    borderRadius: "10px",
-                    maxWidth: "90%",
-                  }}
-                >
-                  {l.text}
+          <>
+            <PanelSectionRow>
+              <div style={{ marginTop: SP.sm, width: "100%" }}>
+                <DialogButton style={{ width: "100%" }} onClick={() => setChatOpen(!chatOpen)}>
+                  {chatOpen ? T.chatHide : T.chatShow(snap.lines.length)}
+                </DialogButton>
+              </div>
+            </PanelSectionRow>
+            {chatOpen && (
+              <PanelSectionRow>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "13px", marginTop: SP.sm }}>
+                  {snap.lines.map((l, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        alignSelf: l.role === "user" ? "flex-end" : "flex-start",
+                        background: l.role === "user" ? "#2a3350" : "#1f3a4d",
+                        padding: "6px 10px",
+                        lineHeight: 1.35,
+                        borderRadius: "10px",
+                        maxWidth: "90%",
+                      }}
+                    >
+                      {l.text}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </PanelSectionRow>
+              </PanelSectionRow>
+            )}
+          </>
         )}
         {snap.screenshot && (
           <PanelSectionRow>
             <img
               src={`data:image/jpeg;base64,${snap.screenshot}`}
-              style={{ width: "100%", borderRadius: "6px", border: "2px solid #b07cff" }}
+              style={{ width: "100%", borderRadius: "6px", border: "2px solid #b07cff", marginTop: SP.sm }}
             />
           </PanelSectionRow>
         )}
@@ -229,25 +269,63 @@ function Content({ s }: { s: DixieStore }) {
 
       {snap.connected && snap.key && !snap.key.set && <KeySection s={s} status={snap.key} pairing={snap.pairing} />}
 
-      <PanelSection title={T.controls}>
+      <PanelSection>
+        {snap.avatars.length > 0 && (
+          <PanelSectionRow>
+            <Field
+              label={T.avatar}
+              description={
+                snap.avatar && snap.avatar.author ? `${T.avatarBy(snap.avatar.author)}. ${T.avatarDesc}` : T.avatarDesc
+              }
+              childrenLayout="below"
+              childrenContainerWidth="max"
+            >
+              <Dropdown
+                rgOptions={snap.avatars.map((a) => ({ data: a.id, label: a.name }))}
+                selectedOption={snap.avatar?.id ?? null}
+                disabled={!snap.connected}
+                onChange={(o) => {
+                  const id = o.data as string;
+                  settings.avatar = id;
+                  s.setAvatar(id);
+                }}
+              />
+            </Field>
+          </PanelSectionRow>
+        )}
         <PanelSectionRow>
-          <ButtonItem layout="below" disabled={!snap.connected || !hasKey} onClick={() => s.send({ type: "screenshot" })}>
-            {T.showScreen}
-          </ButtonItem>
+          <Field label={T.voice} description={T.voiceDesc} childrenLayout="below" childrenContainerWidth="max">
+            <Dropdown
+              rgOptions={voiceOptions(T)}
+              selectedOption={snap.voice ?? settings.voice}
+              disabled={!snap.connected}
+              renderButtonValue={(v) => (typeof v === "string" ? v.split(" · ")[0] : v)}
+              onChange={(o) => {
+                const voice = o.data as string;
+                settings.voice = voice;
+                s.setVoice(voice);
+              }}
+            />
+          </Field>
         </PanelSectionRow>
         <PanelSectionRow>
-          <DropdownItem
+          <Field
             label={T.callHow}
             description={snap.mode === "wake" ? T.modeWake : snap.mode === "auto" ? T.modeAuto : T.modePtt(button)}
-            rgOptions={MODES.map((m) => ({ data: m, label: T.modes[m] }))}
-            selectedOption={snap.mode ?? settings.mode}
-            disabled={!snap.connected}
-            onChange={(o) => {
-              const mode = o.data as TalkMode;
-              settings.mode = mode;
-              s.setMode(mode);
-            }}
-          />
+            childrenLayout="below"
+            childrenContainerWidth="max"
+          >
+            <Dropdown
+              rgOptions={MODES.map((m) => ({ data: m, label: T.modes[m] }))}
+              selectedOption={snap.mode ?? settings.mode}
+              disabled={!snap.connected}
+              onChange={(o) => {
+                const mode = o.data as TalkMode;
+                settings.mode = mode;
+                s.setMode(mode);
+              }}
+            />
+          </Field>
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
@@ -258,24 +336,6 @@ function Content({ s }: { s: DixieStore }) {
             onChange={(on) => applyOverlay(on, overlay.corner)}
           />
         </PanelSectionRow>
-        {snap.avatars.length > 0 && (
-          <PanelSectionRow>
-            <DropdownItem
-              label={T.avatar}
-              description={
-                snap.avatar && snap.avatar.author ? `${T.avatarBy(snap.avatar.author)}. ${T.avatarDesc}` : T.avatarDesc
-              }
-              rgOptions={snap.avatars.map((a) => ({ data: a.id, label: a.name }))}
-              selectedOption={snap.avatar?.id ?? null}
-              disabled={!snap.connected}
-              onChange={(o) => {
-                const id = o.data as string;
-                settings.avatar = id;
-                s.setAvatar(id);
-              }}
-            />
-          </PanelSectionRow>
-        )}
         {overlay.enabled && (
           <PanelSectionRow>
             <DropdownItem
@@ -288,32 +348,18 @@ function Content({ s }: { s: DixieStore }) {
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <DropdownItem
-            label={T.answerLang}
-            description={T.answerLangDesc}
-            rgOptions={LANGUAGES.map((l) => (l.data === "auto" ? { ...l, label: T.answerAuto } : l))}
-            selectedOption={snap.language ?? settings.language}
-            disabled={!snap.connected}
-            onChange={(o) => {
-              const language = o.data as Language;
-              settings.language = language;
-              s.setLanguage(language);
-            }}
-          />
-        </PanelSectionRow>
-        <PanelSectionRow>
-          <DropdownItem
-            label={T.voice}
-            description={T.voiceDesc}
-            rgOptions={voiceOptions(T)}
-            selectedOption={snap.voice ?? settings.voice}
-            disabled={!snap.connected}
-            onChange={(o) => {
-              const voice = o.data as string;
-              settings.voice = voice;
-              s.setVoice(voice);
-            }}
-          />
+          <Field label={T.answerLang} description={T.answerLangDesc} childrenLayout="below" childrenContainerWidth="max">
+            <Dropdown
+              rgOptions={LANGUAGES.map((l) => (l.data === "auto" ? { ...l, label: T.answerAuto } : l))}
+              selectedOption={snap.language ?? settings.language}
+              disabled={!snap.connected}
+              onChange={(o) => {
+                const language = o.data as Language;
+                settings.language = language;
+                s.setLanguage(language);
+              }}
+            />
+          </Field>
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
@@ -342,22 +388,6 @@ function Content({ s }: { s: DixieStore }) {
             />
           </PanelSectionRow>
         )}
-        <PanelSectionRow>
-          <DropdownItem
-            label={T.uiLang}
-            rgOptions={UI_LANGS.map((l) => ({
-              data: l,
-              label: l === "auto" ? T.uiLangAuto : l === "en" ? "English" : "Русский",
-            }))}
-            selectedOption={uiLang}
-            onChange={(o) => {
-              const l = o.data as UiLangSetting;
-              settings.uiLang = l;
-              setUiLang(l);
-              s.setUiLanguage(resolveLang(l));
-            }}
-          />
-        </PanelSectionRow>
       </PanelSection>
 
       {snap.connected && hasKey && snap.memory && <MemorySection s={s} memory={snap.memory} />}
@@ -374,7 +404,7 @@ function statsText(T: Strings, stats: GameStats | null): string {
     parts.push(stats.playtimeMin < 60 ? T.minutes(stats.playtimeMin) : T.hours(Math.round(stats.playtimeMin / 60)));
   }
   if (stats.achievements) parts.push(`🏆 ${stats.achievements.unlocked}/${stats.achievements.total}`);
-  return parts.length ? ` · ${parts.join(" · ")}` : "";
+  return parts.join(" · ");
 }
 
 function daysAgo(T: Strings, unix: number): string {
@@ -418,27 +448,35 @@ function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
       {memory.enabled && memory.text && (
         <>
           <PanelSectionRow>
-            <ButtonItem layout="below" onClick={() => setOpen(!open)}>
-              {open ? T.memoryHide : T.memoryShow(about)}
-            </ButtonItem>
+            <div title={memory.game ?? undefined} style={{ fontSize: "12px", opacity: 0.6, ...ELLIPSIS }}>
+              {memory.game ?? T.about(null)}
+            </div>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <Focusable
+              flow-children="horizontal"
+              style={{ display: "flex", flexDirection: "row", gap: SP.sm, width: "100%", marginTop: SP.md }}
+            >
+              <DialogButton style={{ flex: 1, minWidth: 0 }} onClick={() => setOpen(!open)}>
+                {open ? T.memoryHide : T.memoryShow}
+              </DialogButton>
+              <DialogButton style={{ flex: 1, minWidth: 0 }} onClick={forget}>
+                {T.forgetAbout}
+              </DialogButton>
+            </Focusable>
           </PanelSectionRow>
           {open && (
             <PanelSectionRow>
-              <div style={{ fontSize: "12px", opacity: 0.85, whiteSpace: "pre-wrap", lineHeight: 1.4 }}>
+              <div style={{ fontSize: "12px", opacity: 0.85, whiteSpace: "pre-wrap", lineHeight: 1.4, marginTop: SP.sm }}>
                 {memory.text}
                 {memory.updated && (
-                  <div style={{ opacity: 0.6, marginTop: "4px" }}>
+                  <div style={{ opacity: 0.6, marginTop: SP.xs }}>
                     {T.updated} {daysAgo(T, memory.updated)}
                   </div>
                 )}
               </div>
             </PanelSectionRow>
           )}
-          <PanelSectionRow>
-            <ButtonItem layout="below" onClick={forget}>
-              {T.forgetAbout(about)}
-            </ButtonItem>
-          </PanelSectionRow>
         </>
       )}
     </PanelSection>
@@ -493,13 +531,41 @@ function CoreProblem() {
   );
 }
 
-function statusText(T: Strings, snap: Snapshot, button: PttButton): string {
+interface StatusTone {
+  color: string;
+  pulse: boolean;
+}
+
+function statusTone(snap: Snapshot): StatusTone {
+  if (!snap.connected || (snap.key && !snap.key.set)) return { color: "#ff5b6b", pulse: false };
+  switch (snap.state) {
+    case "idle":
+      return { color: "#4cd964", pulse: false };
+    case "listening":
+      return { color: "#4aa8ff", pulse: true };
+    case "thinking":
+    case "looking":
+      return { color: "#ffb340", pulse: true };
+    case "speaking":
+      return { color: "#b07cff", pulse: true };
+    case "connecting":
+      return { color: "#8a8f98", pulse: true };
+    case "error":
+      return { color: "#ff5b6b", pulse: false };
+  }
+}
+
+function statusText(T: Strings, snap: Snapshot): string {
   if (!snap.connected) return T.coreDown;
   if (snap.key && !snap.key.set) return T.needKey;
-  let text = T.status[snap.state];
-  if (snap.state === "idle" && snap.mode === "ptt") text += ` · ${T.holdButton(button)}`;
-  if (snap.state === "idle" && snap.mode === "wake") text += ` · ${T.sayName}`;
-  return text;
+  return T.status[snap.state];
+}
+
+function statusHint(T: Strings, snap: Snapshot, button: PttButton): string {
+  if (!snap.connected || (snap.key && !snap.key.set) || snap.state !== "idle") return "";
+  if (snap.mode === "ptt") return T.holdButton(button);
+  if (snap.mode === "wake") return T.sayName;
+  return "";
 }
 
 /**
@@ -587,25 +653,29 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
       )}
       {status.set && !editing && (
         <PanelSectionRow>
-          <ButtonItem layout="below" onClick={() => setEditing(true)}>
-            {T.changeKey}
-          </ButtonItem>
+          <Focusable
+            flow-children="horizontal"
+            style={{ display: "flex", flexDirection: "row", gap: SP.sm, width: "100%", marginTop: SP.md }}
+          >
+            <DialogButton style={{ flex: 1, minWidth: 0 }} onClick={() => setEditing(true)}>
+              {T.changeKey}
+            </DialogButton>
+            <DialogButton style={{ flex: 1, minWidth: 0 }} onClick={forget}>
+              {T.forgetKey}
+            </DialogButton>
+          </Focusable>
         </PanelSectionRow>
       )}
-      {status.set && (
+      {status.set && editing && (
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            onClick={
-              editing
-                ? () => {
-                    setEditing(false);
-                    if (pairing) s.stopPairing();
-                  }
-                : forget
-            }
+            onClick={() => {
+              setEditing(false);
+              if (pairing) s.stopPairing();
+            }}
           >
-            {editing ? T.cancel : T.forgetKey}
+            {T.cancel}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -678,13 +748,13 @@ export default definePlugin(() => {
   store.overlay = { enabled: settings.overlay, corner: settings.corner };
   store.desiredVoice = settings.voice;
   store.desiredAvatar = settings.avatar;
-  store.uiLanguage = resolveLang(settings.uiLang);
+  store.uiLanguage = steamLang();
   const s = store;
   s.send({ type: "log", message: "plugin loaded" });
 
   return {
     name: "Dixie",
-    titleView: <div className={staticClasses.Title}>{strings(resolveLang(settings.uiLang)).name}</div>,
+    titleView: <div className={staticClasses.Title}>{strings(steamLang()).name}</div>,
     content: <Content s={s} />,
     icon: <DixieIcon />,
     onDismount() {

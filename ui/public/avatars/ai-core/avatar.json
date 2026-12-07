@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "AI Core",
+  "author": "lemannrus",
+  "license": "MIT",
+  "layers": {
+    "base": "base.webp",
+    "mouth_half": "mouth-half.webp",
+    "mouth_open": "mouth-open.webp",
+    "eyes_closed": "eyes-closed.webp",
+    "glow": "glow.webp"
+  },
+  "eyes": [
+    [
+      288,
+      299
+    ]
+  ],
+  "max_open": 0.75,
+  "tint": {
+    "idle": "#ff9a3c",
+    "speaking": "#ffcc55"
+  }
+}

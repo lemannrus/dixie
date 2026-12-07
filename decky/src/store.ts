@@ -16,10 +16,91 @@ export const CORE_URL = "ws://127.0.0.1:7777/ws";
 /** The core's HTTP server: avatar layers come from here. */
 export const CORE_HTTP = "http://127.0.0.1:7777";
 const MAX_LINES = 6;
+export const DEDUP_WINDOW_MS = 3_000;
+
+const ENDS_WORD_OR_PUNCT = /[\p{L}\p{N},.;:!?…]$/u;
+const STARTS_LETTER = /^\p{L}/u;
+
+/** Join two incremental transcript fragments, inserting a space at word/punctuation boundaries if missing. */
+export function joinFragment(prev: string, next: string): string {
+  if (!prev) return next;
+  if (!next) return prev;
+  if (ENDS_WORD_OR_PUNCT.test(prev) && STARTS_LETTER.test(next)) {
+    return `${prev} ${next}`;
+  }
+  return prev + next;
+}
 
 export interface Line {
   role: Role;
   text: string;
+}
+
+export interface TranscriptState {
+  lines: Line[];
+  open: boolean;
+  openedAt: number;
+  lastClosed: { role: Role; text: string; at: number } | null;
+}
+
+export function createTranscriptState(): TranscriptState {
+  return { lines: [], open: false, openedAt: 0, lastClosed: null };
+}
+
+export function pushTranscript(
+  state: TranscriptState,
+  role: Role,
+  text: string,
+  now = Date.now(),
+  maxLines = MAX_LINES,
+): TranscriptState {
+  const lines = [...state.lines];
+  const last = lines[lines.length - 1];
+  if (state.open && last && last.role === role) {
+    lines[lines.length - 1] = { role: last.role, text: joinFragment(last.text, text) };
+    return { ...state, lines };
+  }
+  if (
+    !state.open &&
+    state.lastClosed &&
+    state.lastClosed.role === role &&
+    now - state.lastClosed.at < DEDUP_WINDOW_MS &&
+    text.trim() !== "" &&
+    text.trim() === state.lastClosed.text
+  ) {
+    return state;
+  }
+  lines.push({ role, text });
+  return {
+    lines: lines.slice(-maxLines),
+    open: true,
+    openedAt: now,
+    lastClosed: state.lastClosed,
+  };
+}
+
+export function endTranscriptTurn(state: TranscriptState, now = Date.now()): TranscriptState {
+  if (!state.open) return state;
+  const lines = [...state.lines];
+  const last = lines[lines.length - 1];
+  if (!last) return { ...state, open: false };
+  const trimmed = last.text.trim();
+  if (
+    state.lastClosed &&
+    state.lastClosed.role === last.role &&
+    state.openedAt - state.lastClosed.at < DEDUP_WINDOW_MS &&
+    trimmed !== "" &&
+    trimmed === state.lastClosed.text
+  ) {
+    lines.pop();
+    return { lines, open: false, openedAt: 0, lastClosed: { ...state.lastClosed, at: now } };
+  }
+  return {
+    lines,
+    open: false,
+    openedAt: 0,
+    lastClosed: { role: last.role, text: trimmed, at: now },
+  };
 }
 
 export interface KeyStatus {
@@ -86,7 +167,7 @@ export class DixieStore {
   private retryMs = 1000;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
-  private lineOpen = false;
+  private transcript: TranscriptState = createTranscriptState();
   private pendingLogs: UiCommand[] = [];
   private listeners = new Set<() => void>();
   /** Separate fast path: 30 Hz loudness shouldn't re-render React. */
@@ -350,7 +431,7 @@ export class DixieStore {
         // Before set_mode: both restart the session, these only once it's idle.
         if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
         if (ev.language !== this.desiredLanguage) this.send({ type: "set_language", language: this.desiredLanguage });
-        if ((ev.voice ?? "") !== this.desiredVoice) this.send({ type: "set_voice", voice: this.desiredVoice });
+        if ((ev.voice ?? "") !== this.desiredVoice) this.send({ type: "set_voice", voice: this.desiredVoice, quiet: true });
         this.send({ type: "get_memory" });
         this.infoSentFor = null; // a restarted core has forgotten it
         void this.pollGame();
@@ -378,20 +459,21 @@ export class DixieStore {
         this.onLevel?.(ev.value);
         break;
       case "transcript": {
-        const lines = [...this.snap.lines];
-        const last = lines[lines.length - 1];
-        if (this.lineOpen && last && last.role === ev.role) {
-          lines[lines.length - 1] = { role: last.role, text: last.text + ev.text };
-        } else {
-          lines.push({ role: ev.role, text: ev.text });
+        console.debug("[Dixie] transcript", ev.role, JSON.stringify(ev.text));
+        const next = pushTranscript(this.transcript, ev.role, ev.text);
+        if (next !== this.transcript) {
+          this.transcript = next;
+          this.update({ lines: next.lines });
         }
-        this.lineOpen = true;
-        this.update({ lines: lines.slice(-MAX_LINES) });
         break;
       }
-      case "turn_end":
-        this.lineOpen = false;
+      case "turn_end": {
+        const next = endTranscriptTurn(this.transcript);
+        const linesChanged = next.lines !== this.transcript.lines;
+        this.transcript = next;
+        if (linesChanged) this.update({ lines: next.lines });
         break;
+      }
       case "screenshot":
         this.update({ screenshot: ev.data });
         break;

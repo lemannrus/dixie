@@ -39,7 +39,7 @@ html, body {
 #avatar {
   width: min(64vw, 46vh, 320px);
   aspect-ratio: 1;
-  border-radius: 14px;
+  border-radius: 8%;
   display: block;
 }
 
