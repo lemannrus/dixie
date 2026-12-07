@@ -62,11 +62,13 @@ impl Language {
     }
 
     /// Appended to the system prompt.
-    pub fn prompt(self) -> String {
+    /// `fallback`: the language when Auto can't tell (the panel's interface language).
+    pub fn prompt(self, fallback: crate::i18n::UiLang) -> String {
         match self {
-            Language::Auto => "\n\nЯзык ответа: тот, на котором говорит пользователь. \
-                Если непонятно — по-русски."
-                .into(),
+            Language::Auto => format!(
+                "\n\nLanguage: reply in the language the user speaks. If it's unclear, speak {}.",
+                fallback.t("English", "Russian")
+            ),
             l => format!(
                 "\n\nLanguage: always speak {name} ({code}) in every reply, whatever language the \
                  user speaks, the game uses or these instructions are written in. \
@@ -96,7 +98,9 @@ mod tests {
 
     #[test]
     fn prompt_names_language() {
-        assert!(Language::En.prompt().contains("English"));
-        assert!(Language::Auto.prompt().contains("пользователь"));
+        use crate::i18n::UiLang;
+        assert!(Language::En.prompt(UiLang::Ru).contains("English"));
+        assert!(Language::Auto.prompt(UiLang::En).contains("unclear, speak English"));
+        assert!(Language::Auto.prompt(UiLang::Ru).contains("unclear, speak Russian"));
     }
 }

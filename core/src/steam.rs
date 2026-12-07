@@ -51,74 +51,74 @@ pub fn declarations() -> Vec<Value> {
     vec![
         json!({
             "name": LAUNCH_TOOL,
-            "description": "Запускает установленную игру из Steam. Вызывай, когда пользователь просит запустить, \
-открыть или включить игру. В name передавай официальное название игры латиницей, как в Steam \
-(«хейдс» → «Hades», «дум этернал» → «DOOM Eternal»). Если игра не найдена, в ответе придёт список \
-установленных игр: выбери подходящую и вызови снова с её appid, а если её там нет, предложи поискать в магазине.",
+            "description": "Launches an installed Steam game. Call it when the user asks to launch, \
+open or start a game. Pass the official game title in Latin script in name, as it is on Steam \
+(\"хейдс\" → \"Hades\", \"doom eternal\" → \"DOOM Eternal\"). If the game isn't found, the answer lists the \
+installed games: pick the right one and call again with its appid; if it isn't there, offer to search the store.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "name": { "type": "STRING", "description": "Название игры, как в Steam." },
-                    "appid": { "type": "INTEGER", "description": "Steam appid, если он уже известен." }
+                    "name": { "type": "STRING", "description": "Game title, as on Steam." },
+                    "appid": { "type": "INTEGER", "description": "Steam appid, if already known." }
                 }
             }
         }),
         json!({
             "name": SEARCH_TOOL,
-            "description": "Ищет игры в магазине Steam по названию: appid, цена, скидка, установлена ли, \
-статус на Steam Deck (steam_deck: verified / playable / unsupported / unknown). Вызывай, когда пользователь \
-спрашивает про игру в магазине, её цену, работает ли она на Deck, или когда запуск не нашёл игру. \
-Когда советуешь игры, проверь их здесь и называй только найденные. Названия ищи латиницей, как в Steam.",
+            "description": "Searches the Steam store by title: appid, price, discount, whether it's installed, \
+Steam Deck status (steam_deck: verified / playable / unsupported / unknown). Call it when the user \
+asks about a game in the store, its price, whether it runs on the Deck, or when launching didn't find the game. \
+When recommending games, check them here and name only the ones found. Search titles in Latin script, as on Steam.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "query": { "type": "STRING", "description": "Название игры для поиска." }
+                    "query": { "type": "STRING", "description": "Game title to search for." }
                 },
                 "required": ["query"]
             }
         }),
         json!({
             "name": STORE_PAGE_TOOL,
-            "description": "Открывает страницу игры в магазине Steam на экране. Вызывай только после того, \
-как пользователь согласился или сам попросил открыть страницу. Покупку не совершает.",
+            "description": "Opens the game's Steam store page on screen. Call it only after \
+the user agreed or asked to open the page. It doesn't buy anything.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "appid": { "type": "INTEGER", "description": "Steam appid из результатов поиска." }
+                    "appid": { "type": "INTEGER", "description": "Steam appid from the search results." }
                 },
                 "required": ["appid"]
             }
         }),
         json!({
             "name": STORE_SEARCH_PAGE_TOOL,
-            "description": "Открывает на экране поиск магазина Steam по тегам и/или словам, с фильтром Steam Deck. \
-Вызывай, когда пользователь просит найти или показать игры по жанру, настроению или «похожие на» какую-то игру: \
-подбери 2–4 тега Steam, которые лучше всего описывают такие игры. Если пользователь упомянул Steam Deck \
-(«для стимдека», «чтобы шло на деке»), ставь deck_verified = true. Если какие-то теги не найдутся, \
-в ответе придут похожие настоящие теги.",
+            "description": "Opens a Steam store search on screen by tags and/or words, with a Steam Deck filter. \
+Call it when the user asks to find or show games by genre, mood or \"like\" some game: \
+pick the 2–4 Steam tags that best describe such games. If the user mentioned the Steam Deck \
+(\"for the Deck\", \"that runs on the Deck\"), set deck_verified = true. If some tags don't exist, \
+the answer suggests similar real tags.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "tags": {
                         "type": "ARRAY",
                         "items": { "type": "STRING" },
-                        "description": "Английские названия тегов Steam: «Psychological Horror», «Survival Horror», \
-«Atmospheric», «Roguelike», «Metroidvania», «Story Rich» и т. п."
+                        "description": "English Steam tag names: \"Psychological Horror\", \"Survival Horror\", \
+\"Atmospheric\", \"Roguelike\", \"Metroidvania\", \"Story Rich\", etc."
                     },
-                    "term": { "type": "STRING", "description": "Слова для поиска по названию, обычно не нужны." },
-                    "deck_verified": { "type": "BOOLEAN", "description": "Только игры со статусом Steam Deck Verified." }
+                    "term": { "type": "STRING", "description": "Words to search titles for, usually not needed." },
+                    "deck_verified": { "type": "BOOLEAN", "description": "Only games rated Steam Deck Verified." }
                 }
             }
         }),
         json!({
             "name": SIMILAR_TOOL,
-            "description": "Открывает на экране страницу Steam «Похожие на» для игры: рекомендации самого Steam. \
-Вызывай, когда пользователь просит игры, похожие на конкретную игру, и не говорит про Steam Deck \
-(для Deck используй open_store_search с тегами и deck_verified). appid возьми из search_steam_store.",
+            "description": "Opens Steam's \"More like this\" page for a game: Steam's own recommendations. \
+Call it when the user asks for games like a specific game and doesn't mention the Steam Deck \
+(for the Deck use open_store_search with tags and deck_verified). Take the appid from search_steam_store.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
-                    "appid": { "type": "INTEGER", "description": "Steam appid игры-образца." }
+                    "appid": { "type": "INTEGER", "description": "Steam appid of the reference game." }
                 },
                 "required": ["appid"]
             }
@@ -160,13 +160,13 @@ fn launch(args: &Value) -> Result<Value> {
             None => return Ok(json!({ "result": "not_installed", "appid": appid })),
         }
     } else {
-        let Some(query) = arg_str(args, "name") else { bail!("нужно name или appid") };
+        let Some(query) = arg_str(args, "name") else { bail!("name or appid is required") };
         match find(&installed, query) {
             Match::One(g) => g.clone(),
             Match::Many(gs) => {
                 return Ok(json!({
                     "result": "ambiguous",
-                    "note": "Подходит несколько игр. Уточни у пользователя, какую запустить.",
+                    "note": "Several games match. Ask the user which one to launch.",
                     "candidates": gs.iter().map(|g| app_json(g)).collect::<Vec<_>>(),
                 }))
             }
@@ -175,8 +175,8 @@ fn launch(args: &Value) -> Result<Value> {
                 return Ok(json!({
                     "result": "not_installed",
                     "query": query,
-                    "note": "Среди установленных не нашлось. Если одна из этих игр подходит, вызови launch_game с её appid. \
-Иначе предложи поискать в магазине.",
+                    "note": "Not found among installed games. If one of these fits, call launch_game with its appid. \
+Otherwise offer to search the store.",
                     "installed": names,
                 }));
             }
@@ -188,15 +188,15 @@ fn launch(args: &Value) -> Result<Value> {
 }
 
 fn search(args: &Value) -> Result<Value> {
-    let Some(query) = arg_str(args, "query") else { bail!("пустой query") };
+    let Some(query) = arg_str(args, "query") else { bail!("empty query") };
     let body = ureq::get(STORE_SEARCH)
         .timeout(HTTP_TIMEOUT)
         .query("term", query)
         .query("cc", &country())
         .call()
-        .context("магазин Steam не ответил")?
+        .context("the Steam store didn't respond")?
         .into_string()
-        .context("не удалось прочитать ответ магазина")?;
+        .context("couldn't read the store's answer")?;
     let installed = installed_games();
     let mut items = parse_store_search(&body, query, &installed)?;
     if items.is_empty() {
@@ -258,7 +258,7 @@ fn store_search_page(args: &Value) -> Result<Value> {
         return Ok(json!({
             "result": "no_known_tags",
             "unknown": matched.unknown,
-            "note": "Таких тегов в Steam нет. Выбери из suggestions и вызови снова.",
+            "note": "Steam has no such tags. Pick from suggestions and call again.",
             "suggestions": matched.suggestions,
         }));
     }
@@ -277,7 +277,7 @@ fn store_search_page(args: &Value) -> Result<Value> {
 }
 
 fn similar_page(args: &Value) -> Result<Value> {
-    let Some(appid) = arg_appid(args) else { bail!("нужен appid") };
+    let Some(appid) = arg_appid(args) else { bail!("appid is required") };
     open_steam_url(&format!("steam://openurl/https://store.steampowered.com/recommended/morelikethis/{appid}/"))?;
     Ok(json!({ "result": "opened", "appid": appid }))
 }
@@ -316,14 +316,14 @@ fn store_tags() -> Result<Vec<(u32, String)>> {
     let body = ureq::get(TAGS_URL)
         .timeout(HTTP_TIMEOUT)
         .call()
-        .context("не удалось загрузить теги Steam")?
+        .context("couldn't load Steam tags")?
         .into_string()?;
     let tags = parse_tags(&body)?;
     Ok(TAGS.get_or_init(|| tags).clone())
 }
 
 fn parse_tags(body: &str) -> Result<Vec<(u32, String)>> {
-    let v: Value = serde_json::from_str(body).context("теги Steam: не JSON")?;
+    let v: Value = serde_json::from_str(body).context("Steam tags: not JSON")?;
     let tags: Vec<(u32, String)> = v
         .as_array()
         .into_iter()
@@ -334,7 +334,7 @@ fn parse_tags(body: &str) -> Result<Vec<(u32, String)>> {
         })
         .collect();
     if tags.is_empty() {
-        bail!("теги Steam: пустой список");
+        bail!("Steam tags: empty list");
     }
     Ok(tags)
 }
@@ -406,7 +406,7 @@ fn normalize_country(s: &str) -> Option<String> {
 }
 
 fn store_page(args: &Value) -> Result<Value> {
-    let Some(appid) = arg_appid(args) else { bail!("нужен appid") };
+    let Some(appid) = arg_appid(args) else { bail!("appid is required") };
     open_steam_url(&store_page_url(appid))?;
     Ok(json!({ "result": "opened", "appid": appid }))
 }
@@ -424,7 +424,7 @@ fn app_json(g: &App) -> Value {
 /// Store search results, re-ranked so the closest name comes first
 /// (the store puts "Hades II" above "Hades" for "hades").
 fn parse_store_search(body: &str, query: &str, installed: &[App]) -> Result<Vec<Value>> {
-    let v: Value = serde_json::from_str(body).context("магазин вернул не JSON")?;
+    let v: Value = serde_json::from_str(body).context("the store returned non-JSON")?;
     let mut items: Vec<(u32, usize, Value)> = v
         .get("items")
         .and_then(Value::as_array)
@@ -441,7 +441,7 @@ fn parse_store_search(body: &str, query: &str, installed: &[App]) -> Result<Vec<
             });
             out["price"] = match it.get("price") {
                 Some(p) => price_text(p).map(Value::from).unwrap_or(Value::Null),
-                None => Value::from("бесплатно или цена не указана"),
+                None => Value::from("free or no price listed"),
             };
             if let Some(d) = discount(it.get("price")) {
                 out["discount_percent"] = d.into();
@@ -584,7 +584,7 @@ fn open_steam_url(url: &str) -> Result<()> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .with_context(|| format!("не удалось запустить `{program} {url}`"))?;
+        .with_context(|| format!("couldn't run `{program} {url}`"))?;
     // The bootstrapper forwards the URL to the running client and exits; reap it
     // in the background so it doesn't linger as a zombie.
     std::thread::spawn(move || {

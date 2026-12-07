@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 
 const SCREENSHOT_PROMPT: &str =
-    "Вот скриншот моего экрана. Ответь на мой последний вопрос, опираясь на него.";
+    "Here is a screenshot of my screen. Answer my last question based on it.";
 const ECHO_TAIL_MS: u64 = 400;
 /// Gemini drops sessions after ~60 s without client messages (close 1008).
 const KEEPALIVE: Duration = Duration::from_secs(20);
@@ -734,7 +734,7 @@ impl Session {
                     Ok(jpeg) => {
                         live.send(gemini::image_turn(
                             &jpeg,
-                            "Это скриншот моего экрана. Пока просто учти его, я сейчас спрошу.",
+                            "This is a screenshot of my screen. Just take it into account for now, I'm about to ask.",
                             false,
                         ))
                         .await?
@@ -832,19 +832,19 @@ impl Session {
         match self.capture().await {
             Ok(jpeg) => match self.cfg.screenshot_delivery {
                 ScreenshotDelivery::ClientContent => {
-                    let resp = json!({ "result": "ok", "note": "Скриншот придёт следующим сообщением пользователя." });
+                    let resp = json!({ "result": "ok", "note": "The screenshot comes in the user's next message." });
                     live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
                     live.send(gemini::image_turn(&jpeg, SCREENSHOT_PROMPT, true)).await?;
                 }
                 ScreenshotDelivery::Realtime => {
                     live.send(gemini::image_frame(&jpeg)).await?;
-                    let resp = json!({ "result": "ok", "note": "Скриншот отправлен как видеокадр." });
+                    let resp = json!({ "result": "ok", "note": "The screenshot was sent as a video frame." });
                     live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
                 }
             },
             Err(e) => {
                 self.report_error(format!("{e:#}"));
-                let resp = json!({ "error": format!("Не удалось сделать скриншот: {e}") });
+                let resp = json!({ "error": format!("Couldn't take a screenshot: {e}") });
                 live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
             }
         }
@@ -944,7 +944,7 @@ impl Session {
 
     /// System prompt additions: game, spoilers, language, game details, memory notes.
     async fn build_context(&mut self, game: Option<&Game>) -> String {
-        let mut context = game::context_prompt(game, self.spoilers) + &self.language.prompt();
+        let mut context = game::context_prompt(game, self.spoilers) + &self.language.prompt(self.ui_lang);
         if let Some(g) = game {
             let store = self.store_info(g.appid).await;
             context += &crate::gameinfo::prompt(self.client_infos.get(&g.appid), store.as_ref());

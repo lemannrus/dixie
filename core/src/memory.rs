@@ -80,9 +80,9 @@ pub fn prompt(note: Option<&Note>) -> String {
     let Some(n) = note.filter(|n| !n.text.trim().is_empty()) else { return String::new() };
     let when = ago(n.updated);
     format!(
-        "\n\nТвои заметки о прошлых разговорах с пользователем об этом ({when}). Используй их, чтобы \
-         продолжить с того же места и не повторять уже данные подсказки. Не пересказывай заметки сам, \
-         но можешь коротко напомнить, если это к месту:\n{}",
+        "\n\nYour notes from earlier conversations with the user about this ({when}). Use them to \
+         pick up where you left off and not repeat hints you already gave. Don't retell the notes on your own, \
+         but you may briefly remind the user when it fits:\n{}",
         n.text.trim()
     )
 }
@@ -90,9 +90,9 @@ pub fn prompt(note: Option<&Note>) -> String {
 fn ago(unix: u64) -> String {
     let days = now().saturating_sub(unix) / 86_400;
     match days {
-        0 => "сегодня".into(),
-        1 => "вчера".into(),
-        n => format!("{n} дн. назад"),
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        n => format!("{n} days ago"),
     }
 }
 
@@ -176,20 +176,20 @@ pub fn summarize(
     let transcript: String = lines
         .iter()
         .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(r, l)| format!("{}: {}\n", if matches!(r, Role::User) { "Игрок" } else { "Дикси" }, l.trim()))
+        .map(|(r, l)| format!("{}: {}\n", if matches!(r, Role::User) { "Player" } else { "Dixie" }, l.trim()))
         .collect();
     if transcript.is_empty() {
         bail!("empty transcript");
     }
-    let about = game.map(|g| format!("об игре «{g}»")).unwrap_or_else(|| "не про конкретную игру".into());
-    let old = previous.map(|n| n.text.as_str()).unwrap_or("(пока нет)");
+    let about = game.map(|g| format!("about the game \"{g}\"")).unwrap_or_else(|| "not about a particular game".into());
+    let old = previous.map(|n| n.text.as_str()).unwrap_or("(none yet)");
     let instruction = format!(
-        "Ты ведёшь краткие заметки голосового ассистента Дикси о разговорах с игроком {about}.\n\
-Обнови заметки, добавив новое из свежего разговора. Пиши на языке, на котором шёл разговор, коротко, пунктами, \
-не больше {MAX_NOTE_CHARS} символов. Сохраняй только то, что пригодится в следующий раз: где игрок сейчас \
-в игре, что прошёл, на чём застрял, какие подсказки уже получил и сработали ли они, его цели, \
-предпочтения и как к нему обращаться. Устаревшее убирай. Не выдумывай. Без вступлений, только заметки.\n\n\
-Старые заметки:\n{old}\n\nСвежий разговор:\n{transcript}"
+        "You keep short notes for the voice assistant Dixie on her conversations with a player {about}.\n\
+Update the notes with what's new from the latest conversation. Write in the language the conversation was in, briefly, as bullet points, \
+at most {MAX_NOTE_CHARS} characters. Keep only what will help next time: where the player is now \
+in the game, what they've finished, what they're stuck on, which hints they've had and whether they worked, their goals, \
+preferences and how to address them. Drop what's outdated. Don't make things up. No preamble, only the notes.\n\n\
+Old notes:\n{old}\n\nLatest conversation:\n{transcript}"
     );
     let body = json!({
         "contents": [{ "role": "user", "parts": [{ "text": instruction }] }],
@@ -277,7 +277,7 @@ mod tests {
         let note = Note { name: Some("SOMA".into()), text: "- застрял у шлюза".into(), updated: now() };
         store.save(Key::Game(7), &note).unwrap();
         assert_eq!(store.load(Key::Game(7)), Some(note.clone()));
-        assert!(prompt(Some(&note)).contains("застрял у шлюза") && prompt(Some(&note)).contains("сегодня"));
+        assert!(prompt(Some(&note)).contains("застрял у шлюза") && prompt(Some(&note)).contains("today"));
         assert_eq!(prompt(None), "");
         store.forget(Key::Game(7)).unwrap();
         assert!(store.load(Key::Game(7)).is_none());

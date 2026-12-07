@@ -11,7 +11,7 @@ pub const VOICES: [&str; 30] = [
 
 /// Phrase Dixie answers right after a voice switch, so the user hears the new voice.
 pub const GREETING_PROMPT: &str =
-    "Я только что сменил тебе голос. Скажи одну короткую весёлую фразу новым голосом, без вопросов.";
+    "I just changed your voice. Say one short, cheerful line in the new voice, no questions.";
 
 /// `Ok(None)` = model default (empty / "default"), `Ok(Some(name))` = canonical name.
 pub fn parse(s: &str) -> Result<Option<&'static str>, ()> {

@@ -17,7 +17,7 @@ import decky
 
 PORT = 7777
 LOG_LIMIT = 2 * 1024 * 1024  # bytes before dixie.log is rotated to dixie.log.1
-STOP_TIMEOUT = 5.0
+STOP_TIMEOUT = 3.0  # Decky SIGKILLs a plugin still busy 5 s after unload
 # A crash sooner than this after start counts as "crashing": back off harder.
 HEALTHY_AFTER = 30.0
 MAX_BACKOFF = 60.0

@@ -47,20 +47,20 @@ pub fn context_prompt(game: Option<&Game>, spoilers: Spoilers) -> String {
     let mut s = String::new();
     if let Some(g) = game {
         s.push_str(&format!(
-            "\n\nСейчас пользователь играет в «{}» (Steam appid {}). Считай, что вопросы про эту игру, \
-             если он не сказал иначе. Для поиска прохождений и гайдов используй это название.",
+            "\n\nThe user is now playing \"{}\" (Steam appid {}). Assume questions are about this game \
+             unless they say otherwise. Use this title when searching for walkthroughs and guides.",
             g.name, g.appid
         ));
     }
     s.push_str(match spoilers {
         Spoilers::Hints => {
-            "\n\nСпойлеры: только намёки. Не раскрывай сюжет, повороты, решения головоломок и \
-             расположение секретов сам. Сначала дай наводящую подсказку. Полное решение — только \
-             если пользователь прямо попросит."
+            "\n\nSpoilers: hints only. Don't reveal the plot, twists, puzzle solutions or \
+             where secrets are on your own. Give a nudge first. The full solution only \
+             if the user asks for it directly."
         }
         Spoilers::Direct => {
-            "\n\nСпойлеры: можно прямо. Сразу давай точное решение или маршрут. Сюжетные повороты, \
-             до которых он ещё не дошёл, всё равно не пересказывай без просьбы."
+            "\n\nSpoilers: direct answers are fine. Give the exact solution or route right away. Still don't \
+             retell plot twists they haven't reached unless asked."
         }
     });
     s
@@ -185,8 +185,8 @@ mod tests {
     fn prompt_mentions_game_and_spoilers() {
         let g = Game { appid: 282140, name: "SOMA".into() };
         let p = context_prompt(Some(&g), Spoilers::Hints);
-        assert!(p.contains("«SOMA»") && p.contains("намёки"));
+        assert!(p.contains("\"SOMA\"") && p.contains("hints only"));
         let p = context_prompt(None, Spoilers::Direct);
-        assert!(!p.contains("играет") && p.contains("прямо"));
+        assert!(!p.contains("playing") && p.contains("direct answers"));
     }
 }

@@ -15,8 +15,9 @@ const ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.gen
 pub const SCREENSHOT_TOOL: &str = "take_screenshot";
 /// Wake mode: the name is mostly cut off before audio reaches Gemini, but a
 /// fragment ("…кси") can slip through; don't greet over the user's request.
-const WAKE_PROMPT: &str = "\n\nТебя зовут голосом: «Дикси», потом звучит сигнал. Если в реплике нет ничего, \
-кроме твоего имени или его обрывка, ответь одним словом «Да?». Не здоровайся и не предлагай помощь.";
+const WAKE_PROMPT: &str = "\n\nThe user calls you by voice, \"Dixie\", then a beep sounds. If an utterance contains \
+nothing but your name or a fragment of it, answer with a single word, \"Yes?\", in the conversation's language. \
+Don't greet and don't offer help.";
 pub const MIC_MIME: &str = "audio/pcm;rate=16000";
 const DEFAULT_OUTPUT_RATE: u32 = 24_000;
 
@@ -112,14 +113,14 @@ impl LiveSession {
 fn screenshot_declaration() -> Value {
     json!({
         "name": SCREENSHOT_TOOL,
-        "description": "Делает скриншот текущего экрана пользователя (обычно это игра) и присылает его тебе как изображение. \
-Вызывай, когда пользователь просит посмотреть на экран, спрашивает куда идти, что делать дальше, что это за предмет/враг/место, или говорит что застрял.",
+        "description": "Takes a screenshot of the user's current screen (usually the game) and sends it to you as an image. \
+Call it when the user asks you to look at the screen, asks where to go, what to do next, what an item/enemy/place is, or says they're stuck.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "reason": {
                     "type": "STRING",
-                    "description": "Коротко: что нужно найти на скриншоте."
+                    "description": "Briefly: what to look for in the screenshot."
                 }
             }
         }

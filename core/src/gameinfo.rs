@@ -64,14 +64,14 @@ impl std::fmt::Display for Achievements {
 pub fn declaration() -> Value {
     json!({
         "name": ACHIEVEMENTS_TOOL,
-        "description": "Достижения Steam пользователя в текущей игре: какие открыты (с датой) и какие ещё нет (с описанием и долей игроков, у кого оно есть). Вызывай, когда спрашивают про достижения, ачивки, трофеи, прогресс, что осталось открыть или что можно получить дальше. Скрытые неоткрытые достижения не передаются. Данные свежие: обновляются раз в минуту.",
+        "description": "The user's Steam achievements in the current game: which are unlocked (with dates) and which aren't yet (with descriptions and the share of players who have them). Call it when asked about achievements, trophies, progress, what's left to unlock or what to go for next. Hidden achievements that aren't unlocked are not included. The data is fresh: refreshed once a minute.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "which": {
                     "type": "STRING",
                     "enum": ["unlocked", "locked", "all"],
-                    "description": "unlocked — открытые, locked — ещё не открытые, all — все (по умолчанию)."
+                    "description": "unlocked: unlocked ones, locked: not unlocked yet, all: everything (default)."
                 }
             }
         }
@@ -81,10 +81,10 @@ pub fn declaration() -> Value {
 /// Tool answer from what the plugin reported for the running game.
 pub fn achievements_response(game: Option<&str>, info: Option<&ClientInfo>, args: &Value) -> Value {
     let Some(game) = game else {
-        return json!({ "error": "Сейчас не запущена игра из Steam." });
+        return json!({ "error": "No Steam game is running right now." });
     };
     let Some(a) = info.and_then(|i| i.achievements.as_ref()) else {
-        return json!({ "game": game, "error": "Steam не отдал достижения: у игры их нет или данные ещё не пришли." });
+        return json!({ "game": game, "error": "Steam returned no achievements: the game has none, or the data hasn't arrived yet." });
     };
     let which = args["which"].as_str().unwrap_or("all");
     let mut unlocked: Vec<&Achievement> = a.list.iter().filter(|x| x.unlocked).collect();
@@ -134,23 +134,23 @@ pub fn prompt(client: Option<&ClientInfo>, store: Option<&StoreInfo>) -> String 
     let mut facts = Vec::new();
     if let Some(s) = store {
         if !s.genres.is_empty() {
-            facts.push(format!("жанр: {}", s.genres.join(", ")));
+            facts.push(format!("genre: {}", s.genres.join(", ")));
         }
         if !s.developers.is_empty() {
-            facts.push(format!("разработчик: {}", s.developers.join(", ")));
+            facts.push(format!("developer: {}", s.developers.join(", ")));
         }
         if let Some(d) = &s.release_date {
-            facts.push(format!("вышла: {d}"));
+            facts.push(format!("released: {d}"));
         }
     }
     if let Some(c) = client {
         if let Some(min) = c.playtime_min.filter(|&m| m > 0) {
-            facts.push(format!("наиграно: {}", hours(min)));
+            facts.push(format!("played: {}", hours(min)));
         }
         if let Some(a) = c.achievements.as_ref().filter(|a| a.total > 0) {
-            let mut s = format!("достижения: {} из {}", a.unlocked, a.total);
+            let mut s = format!("achievements: {} of {}", a.unlocked, a.total);
             if !a.recent.is_empty() {
-                s.push_str(&format!(" (последние: {})", a.recent.join("; ")));
+                s.push_str(&format!(" (latest: {})", a.recent.join("; ")));
             }
             facts.push(s);
         }
@@ -160,17 +160,17 @@ pub fn prompt(client: Option<&ClientInfo>, store: Option<&StoreInfo>) -> String 
         return String::new();
     }
     let mut out = String::from(
-        "\n\nДанные об игре и прогрессе пользователя из его Steam (настоящие, у тебя есть к ним доступ). \
-         По ним понимай, где он примерно находится и насколько опытен. Когда спрашивают про прогресс, \
-         время в игре или достижения, отвечай по этим данным; полный список достижений получай \
-         инструментом get_achievements. Сам без повода не зачитывай:",
+        "\n\nThe game and the user's progress, from their Steam (real data you have access to). \
+         Use it to judge roughly where they are and how experienced they are. When asked about progress, \
+         playtime or achievements, answer from this data; get the full achievement list \
+         with the get_achievements tool. Don't read it out unprompted:",
     );
     for f in facts {
         out.push_str("\n- ");
         out.push_str(&f);
     }
     if let Some(d) = description {
-        out.push_str("\n- описание: ");
+        out.push_str("\n- description: ");
         out.push_str(d);
     }
     out
@@ -178,8 +178,8 @@ pub fn prompt(client: Option<&ClientInfo>, store: Option<&StoreInfo>) -> String 
 
 fn hours(min: u32) -> String {
     match min {
-        0..=59 => format!("{min} мин"),
-        _ => format!("{:.0} ч", f64::from(min) / 60.0),
+        0..=59 => format!("{min} min"),
+        _ => format!("{:.0} h", f64::from(min) / 60.0),
     }
 }
 
@@ -205,14 +205,14 @@ pub fn store_info(cache_dir: &Path, appid: u32) -> Option<StoreInfo> {
 }
 
 fn cache_path(dir: &Path, appid: u32) -> PathBuf {
-    dir.join(format!("store_{appid}.json"))
+    dir.join(format!("store_en_{appid}.json"))
 }
 
 fn fetch(appid: u32) -> Option<StoreInfo> {
     let body = ureq::get(APPDETAILS)
         .timeout(HTTP_TIMEOUT)
         .query("appids", &appid.to_string())
-        .query("l", "russian")
+        .query("l", "english")
         .call()
         .map_err(|e| tracing::debug!("store appdetails {appid}: {e}"))
         .ok()?
@@ -292,8 +292,8 @@ mod tests {
             achievements: Some(Achievements { unlocked: 14, total: 40, recent: vec!["Падение".into()], list: vec![] }),
         };
         let p = prompt(Some(&c), None);
-        assert!(p.contains("наиграно: 12 ч") || p.contains("наиграно: 13 ч"), "{p}");
-        assert!(p.contains("14 из 40 (последние: Падение)"));
+        assert!(p.contains("played: 12 h") || p.contains("played: 13 h"), "{p}");
+        assert!(p.contains("14 of 40 (latest: Падение)"));
         assert_eq!(prompt(None, None), "");
     }
 
