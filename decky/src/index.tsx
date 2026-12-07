@@ -10,7 +10,7 @@ import {
   showModal,
   staticClasses,
 } from "@decky/ui";
-import { definePlugin } from "@decky/api";
+import { callable, definePlugin } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
 import type { AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
@@ -215,6 +215,7 @@ function Content({ s }: { s: DixieStore }) {
             </div>
           </div>
         </PanelSectionRow>
+        {!snap.connected && <CoreProblem />}
         {snap.error && (
           <PanelSectionRow>
             <div style={{ color: "#ff8b97", fontSize: "12px", wordBreak: "break-word" }}>⚠ {snap.error}</div>
@@ -436,6 +437,57 @@ function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
         </>
       )}
     </PanelSection>
+  );
+}
+
+type CoreStatus = { status: string; running: boolean; log: string; tail: string[] };
+const coreStatus = callable<[], CoreStatus>("core_status");
+const restartCore = callable<[], boolean>("restart_core");
+
+/** While the panel can't reach the core: what the plugin backend knows about it. */
+function CoreProblem() {
+  const [st, setSt] = useState<CoreStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => coreStatus().then((v) => alive && setSt(v)).catch(() => alive && setSt(null));
+    poll();
+    const t = setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  // Backend unreachable (plugin installed without it) or core simply booting.
+  if (!st || st.status === "starting" || (st.running && st.tail.length === 0)) return null;
+  const external = st.status === "external";
+  return (
+    <>
+      <PanelSectionRow>
+        <div style={{ fontSize: "12px", opacity: 0.8, wordBreak: "break-word" }}>
+          {external
+            ? "Порт 7777 занят другим ядром Дикси (старый сервис?). Останови его: systemctl --user disable --now dixie"
+            : st.running
+              ? "Ядро запущено, подключаюсь…"
+              : `Ядро остановилось (${st.status}). Лог: ${st.log}`}
+        </div>
+      </PanelSectionRow>
+      {!external && !st.running && st.tail.length > 0 && (
+        <PanelSectionRow>
+          <div style={{ fontSize: "11px", opacity: 0.6, fontFamily: "monospace", wordBreak: "break-all" }}>
+            {st.tail.map((l, i) => (
+              <div key={i}>{l}</div>
+            ))}
+          </div>
+        </PanelSectionRow>
+      )}
+      {!external && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => restartCore()}>
+            Перезапустить ядро
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+    </>
   );
 }
 

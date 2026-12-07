@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build a Steam Deck bundle on any machine with Docker: dist/dixie-deck.tar.gz
+# Build the Decky plugin zip on any machine with Docker: dist/Dixie.zip
+# Install it on the Deck: Decky settings -> Developer -> Install Plugin from ZIP.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -21,15 +22,13 @@ docker run --rm --platform linux/amd64 \
 echo "==> Wake word model"
 ./deploy/fetch-wake-model.sh
 
-echo "==> Bundle"
-STAGE="$ROOT/dist/dixie"
-rm -rf "$STAGE" && mkdir -p "$STAGE"
-cp target/deck/release/dixie "$STAGE/"
-cp -R ui/dist "$STAGE/ui"
-mkdir -p "$STAGE/models" && cp -R models/kws-ru "$STAGE/models/"
-cp .env.example deploy/deck/run.sh deploy/deck/dixie.service deploy/deck/install-service.sh deploy/deck/install-plugin.sh "$STAGE/"
-mkdir -p "$STAGE/decky-plugin"
-cp -R decky/dist decky/plugin.json decky/package.json decky/LICENSE "$STAGE/decky-plugin/"
-rm -f "$STAGE/decky-plugin/dist/index.js.map"
-tar -C "$ROOT/dist" -czf "$ROOT/dist/dixie-deck.tar.gz" dixie
-ls -lh "$ROOT/dist/dixie-deck.tar.gz"
+echo "==> Plugin zip"
+STAGE="$ROOT/dist/Dixie"
+rm -rf "$STAGE" "$ROOT/dist/Dixie.zip" && mkdir -p "$STAGE/bin/models"
+cp -R decky/dist decky/main.py decky/plugin.json decky/package.json decky/LICENSE "$STAGE/"
+rm -f "$STAGE/dist/index.js.map"
+cp target/deck/release/dixie "$STAGE/bin/"
+cp -R ui/dist "$STAGE/bin/ui"
+cp -R models/kws-ru "$STAGE/bin/models/"
+(cd "$ROOT/dist" && zip -qr -X Dixie.zip Dixie)
+ls -lh "$ROOT/dist/Dixie.zip"
