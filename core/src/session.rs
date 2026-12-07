@@ -427,7 +427,7 @@ fn is_session_expired(msg: &str) -> bool {
                 self.wake_hits = Some(rx);
             }
             Err(e) => {
-                let what = self.ui_lang.t("voice call is unavailable", "голосовой вызов недоступен");
+                let what = self.ui_lang.t("voice call is unavailable", "голосовий виклик недоступний");
                 self.report_error(format!("{what}: {e:#}"));
                 self.mode = TalkMode::PushToTalk;
                 self.mode_tx.send_replace(self.mode);
@@ -555,7 +555,7 @@ fn is_session_expired(msg: &str) -> bool {
         if let Err(e) = apikey::save(&self.cfg.key_file, &key) {
             // Still usable for this run; say why it won't survive a restart.
             tracing::error!("{e:#}");
-            let what = self.ui_lang.t("The key works but wasn't saved", "Ключ работает, но не сохранился");
+            let what = self.ui_lang.t("The key works but wasn't saved", "Ключ працює, але не зберігся");
             self.emit(UiEvent::Error { message: format!("{what}: {e:#}") });
         } else {
             tracing::info!("Gemini key saved to {}", self.cfg.key_file.display());

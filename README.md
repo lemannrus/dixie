@@ -38,7 +38,7 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Usage is billed by Google under your key's plan; see [Gemini API pricing](https://ai.google.dev/pricing)
 - Wi-Fi
 
-**Languages:** the panel is in English or Russian (automatically following Steam's UI language). Dixie answers in the language you speak, or one you pick: English, Russian, Ukrainian, German, Spanish, French, Polish. The "Dixie" wake word is detected by a Russian speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
+**Languages:** the panel automatically follows Steam's UI language (English, Ukrainian, Simplified Chinese, Spanish, German, Japanese; defaults to English). Dixie answers in the language you speak, or one you pick: English, Ukrainian, German, Spanish, French, Polish, Russian. The "Dixie" wake word is detected by a speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
 
 ## Install
 

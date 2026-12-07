@@ -105,5 +105,5 @@ export type UiCommand =
   | { type: "start_pairing" }
   | { type: "stop_pairing" }
   /** Language of core messages shown verbatim (key errors). */
-  | { type: "set_ui_language"; language: "en" | "ru" }
+  | { type: "set_ui_language"; language: "en" | "uk" | "zh" | "es" | "de" | "ja" }
   | { type: "log"; message: string };

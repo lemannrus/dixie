@@ -59,14 +59,14 @@ fn write_private(path: &Path, key: &str) -> std::io::Result<()> {
 pub fn normalize(raw: &str, lang: UiLang) -> Result<String> {
     let key: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     if key.is_empty() {
-        bail!(lang.t("the key is empty", "ключ пустой"));
+        bail!(lang.t("the key is empty", "ключ порожній"));
     }
     // Old keys: `AIza…` (39 chars). Newer ones: `AQ.…` with dots.
     let charset_ok = key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if key.len() < 20 || key.len() > 200 || !charset_ok {
         bail!(lang.t(
             "this doesn't look like a Gemini key. Copy the whole key from aistudio.google.com/apikey",
-            "это не похоже на ключ Gemini. Скопируй его из aistudio.google.com/apikey целиком"
+            "це не схоже на ключ Gemini. Скопіюй його з aistudio.google.com/apikey повністю"
         ));
     }
     Ok(key)
@@ -89,13 +89,13 @@ pub fn is_rejected(err: &str) -> bool {
 pub fn explain_error(err: &str, lang: UiLang) -> Option<&'static str> {
     let e = err.to_lowercase();
     if e.contains("api key expired") {
-        Some(lang.t("The key has expired. Create a new one at aistudio.google.com/apikey", "Срок ключа истёк. Создай новый в aistudio.google.com/apikey"))
+        Some(lang.t("The key has expired. Create a new one at aistudio.google.com/apikey", "Термін дії ключа минув. Створи новий у aistudio.google.com/apikey"))
     } else if e.contains("api key not valid") || e.contains("api_key_invalid") || e.contains("invalid api key") {
-        Some(lang.t("Google didn't accept the key. Check that you copied all of it", "Google не принял ключ. Проверь, что скопирован целиком"))
+        Some(lang.t("Google didn't accept the key. Check that you copied all of it", "Google не прийняв ключ. Перевір, чи скопійовано повністю"))
     } else if e.contains("permission_denied") {
-        Some(lang.t("The key has no access to the Gemini API. Create one at aistudio.google.com/apikey", "У ключа нет доступа к Gemini API. Создай ключ в aistudio.google.com/apikey"))
+        Some(lang.t("The key has no access to the Gemini API. Create one at aistudio.google.com/apikey", "Ключ не має доступу до Gemini API. Створи ключ у aistudio.google.com/apikey"))
     } else if e.contains("quota") || e.contains("resource_exhausted") {
-        Some(lang.t("The key is out of quota. Wait, or enable billing in Google AI Studio", "Лимит ключа исчерпан. Подожди или включи оплату в Google AI Studio"))
+        Some(lang.t("The key is out of quota. Wait, or enable billing in Google AI Studio", "Ліміт ключа вичерпано. Зачекай або увімкни оплату в Google AI Studio"))
     } else {
         None
     }

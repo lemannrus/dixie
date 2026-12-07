@@ -179,7 +179,7 @@ export class DixieStore {
   desiredLanguage: Language;
   /** "" = model default. */
   desiredVoice = "";
-  uiLanguage: "en" | "ru" = "en";
+  uiLanguage: "en" | "uk" | "zh" | "es" | "de" | "ja" = "en";
   /** Avatar pack id; "" = whatever the core picked. */
   desiredAvatar = "";
   overlay: { enabled: boolean; corner: Corner } = { enabled: true, corner: "top-right" };
@@ -277,7 +277,7 @@ export class DixieStore {
     this.send({ type: "clear_api_key" });
   }
 
-  setUiLanguage(language: "en" | "ru"): void {
+  setUiLanguage(language: "en" | "uk" | "zh" | "es" | "de" | "ja"): void {
     this.uiLanguage = language;
     this.send({ type: "set_ui_language", language });
   }

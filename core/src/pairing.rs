@@ -81,11 +81,11 @@ impl Pairing {
 
     async fn try_start(&self, lang: UiLang) -> Result<String> {
         self.take_active();
-        let ip = lan_ip().context(lang.t("the Deck is offline: connect to Wi-Fi", "Deck не в сети: подключись к Wi-Fi"))?;
-        let token = random_token().context(lang.t("no source of random numbers", "нет источника случайных чисел"))?;
+        let ip = lan_ip().context(lang.t("the Deck is offline: connect to Wi-Fi", "Deck не в мережі: підключись до Wi-Fi"))?;
+        let token = random_token().context(lang.t("no source of random numbers", "немає джерела випадкових чисел"))?;
         let listener = tokio::net::TcpListener::bind(SocketAddr::new(IpAddr::from([0, 0, 0, 0]), self.port))
             .await
-            .with_context(|| format!("{} {} (DIXIE_PAIR_PORT)", lang.t("port taken:", "порт занят:"), self.port))?;
+            .with_context(|| format!("{} {} (DIXIE_PAIR_PORT)", lang.t("port taken:", "порт зайнятий:"), self.port))?;
 
         let state = PageState { token: token.clone(), keys: self.keys.clone(), pairing: self.clone() };
         let app = Router::new().route("/pair/{token}", get(page).post(submit)).with_state(state);
@@ -152,7 +152,7 @@ async fn submit(
     let lang = page_lang(&headers);
     let (reply, answer) = oneshot::channel();
     if st.keys.send(KeyRequest { key: form.key, lang, reply }).await.is_err() {
-        let msg = lang.t("Dixie isn't available right now, try again", "Дикси сейчас недоступна, попробуй ещё раз");
+        let msg = lang.t("Dixie isn't available right now, try again", "Діксі зараз недоступна, спробуй ще раз");
         return html(StatusCode::SERVICE_UNAVAILABLE, &form_page(lang, Some(msg)));
     }
     match tokio::time::timeout(REPLY_TIMEOUT, answer).await {
@@ -167,7 +167,7 @@ async fn submit(
         }
         Ok(Ok(Err(why))) => html(StatusCode::OK, &form_page(lang, Some(&why))),
         _ => {
-            let msg = lang.t("Google is taking too long, try again", "Google долго не отвечает, попробуй ещё раз");
+            let msg = lang.t("Google is taking too long, try again", "Google довго не відповідає, спробуй ще раз");
             html(StatusCode::GATEWAY_TIMEOUT, &form_page(lang, Some(msg)))
         }
     }
@@ -205,8 +205,8 @@ fn shell(lang: UiLang, body: &str) -> String {
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta name=\"referrer\" content=\"no-referrer\"><title>{}</title>\
 <style>{STYLE}</style></head><body><main>{body}</main></body></html>",
-        lang.t("en", "ru"),
-        lang.t("Dixie: Gemini key", "Дикси: ключ Gemini"),
+        lang.code(),
+        lang.t("Dixie: Gemini key", "Діксі: ключ Gemini"),
     )
 }
 
@@ -216,13 +216,13 @@ const AI_STUDIO_LINK: &str =
 fn form_page(lang: UiLang, error: Option<&str>) -> String {
     let error = error.map(|e| format!("<p class=\"err\">⚠ {}</p>", escape(e))).unwrap_or_default();
     let steps = match lang {
-        UiLang::En => format!(
+        UiLang::Uk => format!(
+            "<h1>Ключ Gemini для Діксі</h1><ol><li>Відкрий {AI_STUDIO_LINK} і увійди в Google-акаунт</li>\
+<li>Натисни «Create API key» і скопіюй ключ</li><li>Встав його сюди</li></ol>"
+        ),
+        _ => format!(
             "<h1>Gemini key for Dixie</h1><ol><li>Open {AI_STUDIO_LINK} and sign in to your Google account</li>\
 <li>Tap “Create API key” and copy the key</li><li>Paste it here</li></ol>"
-        ),
-        UiLang::Ru => format!(
-            "<h1>Ключ Gemini для Дикси</h1><ol><li>Открой {AI_STUDIO_LINK} и войди в Google-аккаунт</li>\
-<li>Нажми «Create API key» и скопируй ключ</li><li>Вставь его сюда</li></ol>"
         ),
     };
     shell(
@@ -231,11 +231,11 @@ fn form_page(lang: UiLang, error: Option<&str>) -> String {
             "{steps}{error}<form method=\"post\"><input name=\"key\" type=\"password\" autocomplete=\"off\" \
 autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"{}\" required autofocus>\
 <button type=\"submit\">{}</button></form><p style=\"opacity:.6;font-size:13px\">{}</p>",
-            lang.t("AIza… or AQ.…", "AIza… или AQ.…"),
-            lang.t("Send to Deck", "Отправить на Deck"),
+            lang.t("AIza… or AQ.…", "AIza… або AQ.…"),
+            lang.t("Send to Deck", "Надіслати на Deck"),
             lang.t(
                 "The key goes only to your Deck over your home network. The link works once.",
-                "Ключ уйдёт только на твой Deck по домашней сети. Ссылка одноразовая."
+                "Ключ піде лише на твій Deck по домашній мережі. Посилання одноразове."
             ),
         ),
     )
@@ -249,8 +249,8 @@ fn done_page(lang: UiLang, hint: &str) -> String {
             lang.t("Done", "Готово"),
             lang.t("Key", "Ключ"),
             escape(hint),
-            lang.t("accepted.", "принят."),
-            lang.t("You can close this page and go back to the Deck.", "Можно закрыть страницу и вернуться к Deck."),
+            lang.t("accepted.", "прийнято."),
+            lang.t("You can close this page and go back to the Deck.", "Можна закрити сторінку і повернутися до Deck."),
         ),
     )
 }
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn pages_escape_untrusted_text() {
-        for lang in [UiLang::En, UiLang::Ru] {
+        for lang in [UiLang::En, UiLang::Uk] {
             assert!(form_page(lang, Some("<script>")).contains("&lt;script&gt;"));
             assert!(done_page(lang, "…<b>").contains("…&lt;b&gt;"));
         }
