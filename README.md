@@ -1,7 +1,5 @@
 # Dixie
 
-**English** · [Русский](README.ru.md)
-
 A voice AI companion for games on the Steam Deck, built on the Google Gemini Live API.
 Hold a back button or say "Dixie", ask out loud, and she answers out loud, while you keep playing.
 
@@ -25,7 +23,7 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Usage is billed by Google under your key's plan; see [Gemini API pricing](https://ai.google.dev/pricing)
 - Wi-Fi
 
-**Language note:** the panel is in Russian for now, and the "Dixie" wake word uses a Russian speech model. Dixie answers in your language (or a fixed one picked in the panel); push-to-talk works the same in any language.
+**Languages:** the panel is in English or Russian (it follows Steam's language; change it under *Interface language*). Dixie answers in the language you speak, or one you pick: English, Russian, Ukrainian, German, Spanish, French, Polish. The "Dixie" wake word is detected by a Russian speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
 
 ## Install
 
@@ -59,8 +57,38 @@ The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is load
 ## Files and settings
 
 - Core log: `~/homebrew/logs/Dixie/dixie.log`. If the core doesn't start, the panel shows why, the last log lines and a restart button
-- Advanced settings: `DIXIE_*` variables (listed in [README.ru.md](README.ru.md#настройки-env)) go into `~/homebrew/settings/Dixie/.env`; restart the core from the panel afterwards
+- Advanced settings: `DIXIE_*` variables (below) go into `~/homebrew/settings/Dixie/.env`; restart the core from the panel afterwards
 - Uninstalling the plugin keeps `~/.config/dixie/` (key, notes, cache)
+
+Most of these are also in the panel; the panel's choice wins over `.env`.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `GEMINI_API_KEY` | empty | Key from [Google AI Studio](https://aistudio.google.com/apikey), used when the panel hasn't saved one. Without a key the core starts and waits for one from the panel |
+| `DIXIE_KEY_FILE` | `~/.config/dixie/gemini_key` | Where the panel saves the key (0600) |
+| `DIXIE_MODEL` | `gemini-4-live` | Gemini Live model. If there's no sound: `gemini-3.8-live`, `gemini-2.5-flash-native-audio-preview-12-2025` |
+| `DIXIE_MODE` | `auto` | `ptt`: hold a button. `wake`: say "Dixie". `auto`: Gemini hears everything |
+| `DIXIE_PTT_BUTTON` | `L4` | Back button for push-to-talk: `L4`, `R4`, `L5`, `R5` |
+| `DIXIE_WAKE_IDLE_SECS` | `10` | `wake` mode: seconds of silence before Dixie goes to sleep |
+| `DIXIE_WAKE_THRESHOLD` | `0.25` | `wake` mode: detection threshold. Lower = more sensitive, more false triggers |
+| `DIXIE_HALF_DUPLEX` | `true` | Don't send the mic to Gemini while Dixie talks; "Dixie" still interrupts her. `false`: any speech interrupts (headphones or echo cancellation) |
+| `DIXIE_AEC` | `true` | PipeWire echo cancellation in `wake` / `auto` modes (Linux) |
+| `DIXIE_SPOILERS` | `hints` | `hints`: a hint first, the solution on request. `direct`: the solution right away |
+| `DIXIE_LANGUAGE` | `auto` | Answer language: `auto` (as the user speaks), `ru`, `uk`, `en`, `de`, `es`, `fr`, `pl` |
+| `DIXIE_VOICE` | empty | Voice (`Kore`, `Puck`, `Zephyr`, … 30 in total); empty = model default |
+| `DIXIE_MEMORY` | `true` | After 90 s of quiet the conversation is summarized into a per-game note (`~/.config/dixie/memory/<appid>.json`) that goes into the next session |
+| `DIXIE_MEMORY_MODEL` | `gemini-flash-latest` | Gemini text model that writes the notes |
+| `DIXIE_OVERLAY` | `true` | Portrait in a screen corner while Dixie is active |
+| `DIXIE_OVERLAY_CORNER` | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` |
+| `DIXIE_OVERLAY_SIZE` | `180` | Portrait size in pixels |
+| `DIXIE_OVERLAY_DISPLAY` | `:0` | gamescope's X display |
+| `DIXIE_STEAM_COUNTRY` | auto | Steam store country for search (`US`, `DE`, …): currency and availability. By default the one Steam picks by IP |
+| `DIXIE_SCREENSHOT_CMD` | auto | Custom screenshot command, `{out}` = PNG path |
+| `DIXIE_SCREENSHOT_DELIVERY` | `client_content` | How the picture reaches Gemini; `realtime` if the default misbehaves |
+| `DIXIE_MIC_TARGET` | default source | PipeWire node to record from |
+| `DIXIE_MIC_BACKEND` | `pw-record` | `alsa` to capture through ALSA (cpal) instead |
+| `DIXIE_PAIR_PORT` | `7778` | Port of the phone key page (open on the LAN only while the QR code is shown) |
+| `DIXIE_ALLOWED_ORIGINS` | empty | Comma-separated extra web origins allowed to connect to the core. Always allowed: the Decky panel, the core's own page and the Vite dev server |
 
 ## Build from source
 
@@ -90,7 +118,42 @@ decky/main.py starts the core               mic, speakers, wake word, screenshot
                                             Steam game info, memory
 ```
 
-The core does all the work: audio in and out (PipeWire, with echo cancellation), offline wake word (sherpa-onnx), push-to-talk straight from the controller's back buttons, the overlay window, and the Gemini tool calls (screenshot, Steam search and launch, achievements). The panel shows state and settings. Details in [README.ru.md](README.ru.md#как-это-устроено-на-deck).
+The core does the work; the panel shows state and settings.
+
+- **Gemini Live:** native audio both ways, Google Search grounding, tool calls (screenshot, Steam search and launch, achievements). Long sessions use sliding-window compression and session resumption, reconnecting on `goAway`
+- **Push-to-talk** is read straight from the controller (`/dev/hidraw*`, Valve 28de:1205; L4/R4/L5/R5 are bits 41/42/15/16). Steam passes controller events to its UI only while it has focus, so a plugin can't catch the button in-game
+- **Microphone:** `pw-record` from the default source (with Valve's noise suppression) and a 100 ms buffer: about 10% of one core for PipeWire, and in push-to-talk mode only while the button is held
+- **Wake word:** offline, no training: sherpa-onnx keyword spotting on the Russian streaming model `streaming-zipformer-small-ru-vosk-int8` (28 MB). It fires 0.2–0.5 s after the word, so the core sends Gemini only the last 0.5 s before the trigger: "Dixie, where am I?" said in one breath keeps its start, and Gemini never hears the name itself. Costs 5–9% of one core plus PipeWire
+- **Echo cancellation:** in voice and always-listening modes the core runs its own `pipewire -c` with `module-echo-cancel` (WebRTC): the echo reference is everything going to the speakers, game audio included. Her voice in the mic drops by ~17 dB for ~3% of one core. Nothing is installed system-wide; the nodes go away with the core
+- **Game context:** every 5 s the core looks for `reaper SteamLaunch AppId=<id>` and takes the name from `steamapps/appmanifest_<id>.acf` (all libraries, SD card included). The panel adds playtime and achievements from the Steam client; genres and description come from the Steam store API (cached for 7 days). All of it, plus spoiler level, language and memory, goes into the system prompt; when it changes and nobody is talking, a fresh session starts
+- **Steam:** games launch through `steam steam://rungameid/<id>`, store pages through `steam://openurl/…`. Deck compatibility comes from the store's compatibility report, search from `store.steampowered.com/api/storesearch`, similar games from the store's tag search with the Deck Verified filter
+- **Overlay:** the core opens its own X11 window on gamescope (`GAMESCOPE_EXTERNAL_OVERLAY`, `GAMESCOPE_NO_FOCUS`, like mangoapp) and draws the portrait on the CPU at 30 fps, only while visible. It never takes input from the game
+- **Screenshots:** `gamescopectl screenshot` in Gaming Mode, `spectacle` in Desktop Mode, `screencapture` on macOS; scaled to ≤1280 px JPEG
+
+```
+core/src/
+  main.rs        startup, channels
+  session.rs     orchestrator: mic → Gemini → speakers, tool calls, avatar state, reconnects
+  gemini.rs      Live API protocol (setup, realtimeInput, toolResponse)
+  audio.rs       capture (pw-record / cpal) and playback, PTT beep, mouth level
+  aec.rs         echo cancellation (PipeWire module-echo-cancel)
+  wake.rs        "Dixie" wake word (sherpa-onnx, offline)
+  ptt_hid.rs     push-to-talk from the Deck's back buttons via hidraw
+  overlay.rs     portrait over the game (gamescope external overlay)
+  screenshot.rs  screen capture → JPEG
+  game.rs        which game is running, spoiler level
+  gameinfo.rs    playtime, achievements, store details
+  steam.rs       launching games, store search, store pages
+  memory.rs      per-game notes from conversations
+  apikey.rs      Gemini key: 0600 file, checks, …abcd hint
+  pairing.rs     key entry from a phone (QR, one-time page)
+  server.rs      HTTP (UI files) + WebSocket, Origin check
+  protocol.rs    JSON protocol core ↔ UI
+ui/              browser UI and the layered avatar (shared with the panel)
+decky/src/       Decky panel
+decky/main.py    plugin backend: starts and supervises the core
+deploy/deck/     Docker build (build.sh) and Dixie.zip packaging (package.sh)
+```
 
 ## License
 

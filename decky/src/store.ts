@@ -82,6 +82,7 @@ export class DixieStore {
   desiredLanguage: Language;
   /** "" = model default. */
   desiredVoice = "";
+  uiLanguage: "en" | "ru" = "en";
   overlay: { enabled: boolean; corner: Corner } = { enabled: true, corner: "top-right" };
 
   snap: Snapshot = {
@@ -168,6 +169,11 @@ export class DixieStore {
 
   clearApiKey(): void {
     this.send({ type: "clear_api_key" });
+  }
+
+  setUiLanguage(language: "en" | "ru"): void {
+    this.uiLanguage = language;
+    this.send({ type: "set_ui_language", language });
   }
 
   setVoice(voice: string): void {
@@ -312,6 +318,7 @@ export class DixieStore {
     switch (ev.type) {
       case "hello":
         this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers, language: ev.language, voice: ev.voice ?? "" });
+        this.send({ type: "set_ui_language", language: this.uiLanguage });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
         this.send({ type: "set_overlay", ...this.overlay });
         // Before set_mode: both restart the session, these only once it's idle.

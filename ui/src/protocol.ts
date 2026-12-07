@@ -74,4 +74,6 @@ export type UiCommand =
   | { type: "forget_memory" }
   | { type: "start_pairing" }
   | { type: "stop_pairing" }
+  /** Language of core messages shown verbatim (key errors). */
+  | { type: "set_ui_language"; language: "en" | "ru" }
   | { type: "log"; message: string };

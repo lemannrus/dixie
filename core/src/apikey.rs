@@ -4,6 +4,7 @@
 //! The key itself never goes back to UIs, only a short hint (`…abcd`).
 
 use anyhow::{bail, Context, Result};
+use crate::i18n::UiLang;
 use std::path::{Path, PathBuf};
 
 /// `$XDG_CONFIG_HOME/dixie/gemini_key`, else `~/.config/dixie/gemini_key`.
@@ -55,15 +56,18 @@ fn write_private(path: &Path, key: &str) -> std::io::Result<()> {
 
 /// Strips whitespace a paste might bring along and rejects obvious garbage
 /// before it costs a round-trip to Google.
-pub fn normalize(raw: &str) -> Result<String> {
+pub fn normalize(raw: &str, lang: UiLang) -> Result<String> {
     let key: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     if key.is_empty() {
-        bail!("ключ пустой");
+        bail!(lang.t("the key is empty", "ключ пустой"));
     }
     // Old keys: `AIza…` (39 chars). Newer ones: `AQ.…` with dots.
     let charset_ok = key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if key.len() < 20 || key.len() > 200 || !charset_ok {
-        bail!("это не похоже на ключ Gemini. Скопируй его из aistudio.google.com/apikey целиком");
+        bail!(lang.t(
+            "this doesn't look like a Gemini key. Copy the whole key from aistudio.google.com/apikey",
+            "это не похоже на ключ Gemini. Скопируй его из aistudio.google.com/apikey целиком"
+        ));
     }
     Ok(key)
 }
@@ -82,16 +86,16 @@ pub fn is_rejected(err: &str) -> bool {
 }
 
 /// Turns Gemini's close reasons for a bad key into something a player understands.
-pub fn explain_error(err: &str) -> Option<&'static str> {
+pub fn explain_error(err: &str, lang: UiLang) -> Option<&'static str> {
     let e = err.to_lowercase();
     if e.contains("api key expired") {
-        Some("Срок ключа истёк. Создай новый в aistudio.google.com/apikey")
+        Some(lang.t("The key has expired. Create a new one at aistudio.google.com/apikey", "Срок ключа истёк. Создай новый в aistudio.google.com/apikey"))
     } else if e.contains("api key not valid") || e.contains("api_key_invalid") || e.contains("invalid api key") {
-        Some("Google не принял ключ. Проверь, что скопирован целиком")
+        Some(lang.t("Google didn't accept the key. Check that you copied all of it", "Google не принял ключ. Проверь, что скопирован целиком"))
     } else if e.contains("permission_denied") {
-        Some("У ключа нет доступа к Gemini API. Создай ключ в aistudio.google.com/apikey")
+        Some(lang.t("The key has no access to the Gemini API. Create one at aistudio.google.com/apikey", "У ключа нет доступа к Gemini API. Создай ключ в aistudio.google.com/apikey"))
     } else if e.contains("quota") || e.contains("resource_exhausted") {
-        Some("Лимит ключа исчерпан. Подожди или включи оплату в Google AI Studio")
+        Some(lang.t("The key is out of quota. Wait, or enable billing in Google AI Studio", "Лимит ключа исчерпан. Подожди или включи оплату в Google AI Studio"))
     } else {
         None
     }
@@ -103,11 +107,11 @@ mod tests {
 
     #[test]
     fn normalize_trims_and_validates() {
-        assert_eq!(normalize("  AIzaSyA-bcdefghijklmnopqrstuvwxyz012\n").unwrap(), "AIzaSyA-bcdefghijklmnopqrstuvwxyz012");
-        assert!(normalize("AQ.Ab8RN6Kxyz-abcdefghijklmnopqrstuvwxyz_0123").is_ok());
-        assert!(normalize("").is_err());
-        assert!(normalize("short").is_err());
-        assert!(normalize("AIzaSy€bcdefghijklmnopqrstuvwxyz012").is_err());
+        assert_eq!(normalize("  AIzaSyA-bcdefghijklmnopqrstuvwxyz012\n", UiLang::En).unwrap(), "AIzaSyA-bcdefghijklmnopqrstuvwxyz012");
+        assert!(normalize("AQ.Ab8RN6Kxyz-abcdefghijklmnopqrstuvwxyz_0123", UiLang::En).is_ok());
+        assert!(normalize("", UiLang::En).is_err());
+        assert!(normalize("short", UiLang::En).is_err());
+        assert!(normalize("AIzaSy€bcdefghijklmnopqrstuvwxyz012", UiLang::En).is_err());
     }
 
     #[test]

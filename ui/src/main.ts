@@ -16,13 +16,13 @@ const input = $<HTMLInputElement>("text");
 const shotBtn = $<HTMLButtonElement>("shot-btn");
 
 const STATUS: Record<AvatarState, string> = {
-  connecting: "подключаюсь…",
-  idle: "на связи",
-  listening: "слушаю",
-  thinking: "думаю…",
-  looking: "смотрю на экран…",
-  speaking: "говорю",
-  error: "ошибка",
+  connecting: "connecting…",
+  idle: "online",
+  listening: "listening",
+  thinking: "thinking…",
+  looking: "looking at the screen…",
+  speaking: "speaking",
+  error: "error",
 };
 
 const MAX_LINES = 30;
@@ -52,13 +52,13 @@ function systemLine(text: string): void {
 let model = "";
 
 function showGame(game: string | null): void {
-  document.title = game ? `Дикси · 🎮 ${game}` : `Дикси · ${model}`;
+  document.title = game ? `Dixie · 🎮 ${game}` : `Dixie · ${model}`;
 }
 
 function showMode(mode: TalkMode): void {
   pttBtn.hidden = mode !== "ptt";
   hintEl.hidden = mode === "ptt";
-  hintEl.textContent = mode === "wake" ? "Скажи «Дикси», и я слушаю" : "Просто говори — я слушаю";
+  hintEl.textContent = mode === "wake" ? "Say “Dixie” and I'm listening" : "Just talk, I'm listening";
 }
 
 function onEvent(ev: UiEvent): void {
@@ -102,8 +102,8 @@ function onEvent(ev: UiEvent): void {
     case "api_key":
       if (ev.error) systemLine(`⚠ ${ev.error}`);
       if (!ev.set) {
-        statusEl.textContent = "нужен ключ Gemini";
-        systemLine("Нет ключа Gemini: введи его в панели Decky или впиши GEMINI_API_KEY в .env и перезапусти ядро");
+        statusEl.textContent = "needs a Gemini key";
+        systemLine("No Gemini key: enter it in the Decky panel, or set GEMINI_API_KEY in .env and restart the core");
       }
       break;
   }
@@ -113,7 +113,7 @@ const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.hos
 const conn = new Connection(wsUrl, onEvent, (up) => {
   if (!up) {
     avatar.setState("connecting");
-    statusEl.textContent = "нет связи с ядром…";
+    statusEl.textContent = "no connection to the core…";
   }
 });
 

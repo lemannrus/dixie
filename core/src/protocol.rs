@@ -84,6 +84,8 @@ pub enum UiCommand {
     /// Opens a one-time LAN page for entering the key from a phone (answer: `pairing`).
     StartPairing,
     StopPairing,
+    /// Language of core messages shown in this UI (key errors): "en" | "ru".
+    SetUiLanguage { language: crate::i18n::UiLang },
     /// Diagnostics from a UI client, written to the core log.
     Log { message: String },
 }

@@ -7,6 +7,7 @@ mod gameinfo;
 mod language;
 mod memory;
 mod overlay;
+mod i18n;
 mod pairing;
 mod gemini;
 mod protocol;

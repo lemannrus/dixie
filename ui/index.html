@@ -1,25 +1,25 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Дикси</title>
+    <title>Dixie</title>
   </head>
   <body>
     <main id="app">
       <section class="stage">
-        <canvas id="avatar" aria-label="Дикси"></canvas>
-        <div id="status" class="status">подключаюсь…</div>
+        <canvas id="avatar" aria-label="Dixie"></canvas>
+        <div id="status" class="status">connecting…</div>
       </section>
-      <img id="shot" class="shot" alt="последний скриншот" hidden />
+      <img id="shot" class="shot" alt="last screenshot" hidden />
       <section id="transcript" class="transcript" aria-live="polite"></section>
       <section class="controls">
-        <button id="ptt" class="ptt" hidden>Удерживай, чтобы говорить</button>
-        <div id="hint" class="hint" hidden>Просто говори — я слушаю</div>
+        <button id="ptt" class="ptt" hidden>Hold to talk</button>
+        <div id="hint" class="hint" hidden>Just talk, I'm listening</div>
         <form id="text-form" class="text-form">
-          <input id="text" autocomplete="off" placeholder="…или напиши" />
-          <button type="submit" title="Отправить">➤</button>
-          <button type="button" id="shot-btn" title="Показать экран">📸</button>
+          <input id="text" autocomplete="off" placeholder="…or type" />
+          <button type="submit" title="Send">➤</button>
+          <button type="button" id="shot-btn" title="Show the screen">📸</button>
         </form>
       </section>
     </main>

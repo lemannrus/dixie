@@ -69,6 +69,8 @@ pub struct Session {
     voice_tx: watch::Sender<Option<String>>,
     /// Voice just switched: have Dixie say something in it once reconnected.
     greet_pending: bool,
+    /// Language of key errors and other messages the panel shows verbatim.
+    ui_lang: crate::i18n::UiLang,
     memory: memory::Store,
     memory_on: bool,
     /// Conversation since the last memory flush. Mutex: filled from `emit(&self)`.
@@ -132,6 +134,7 @@ impl Session {
         Self {
             voice_tx,
             greet_pending: false,
+            ui_lang: crate::i18n::UiLang::default(),
             memory: memory::Store::new(cfg.memory_dir.clone()),
             memory_on: cfg.memory,
             transcript: Default::default(),
@@ -222,10 +225,10 @@ impl Session {
                         // Retrying won't help: wait for a new key from the panel.
                         tracing::error!("{message}");
                         self.api_key = None;
-                        self.publish_key(apikey::explain_error(&message).map(Into::into));
+                        self.publish_key(apikey::explain_error(&message, self.ui_lang).map(Into::into));
                         continue;
                     }
-                    self.report_error(apikey::explain_error(&message).map(Into::into).unwrap_or(message));
+                    self.report_error(apikey::explain_error(&message, self.ui_lang).map(Into::into).unwrap_or(message));
                     // A stale handle can itself be the reason; start fresh next time.
                     self.resume_handle = None;
                 }
@@ -280,7 +283,7 @@ impl Session {
                     }
                 }
                 Some(req) = self.key_requests.recv() => {
-                    let result = self.try_key(&req.key).await;
+                    let result = self.try_key(&req.key, req.lang).await;
                     let adopted = result.is_ok();
                     let _ = req.reply.send(result);
                     if adopted {
@@ -388,7 +391,8 @@ impl Session {
                 self.wake_hits = Some(rx);
             }
             Err(e) => {
-                self.report_error(format!("голосовой вызов недоступен: {e:#}"));
+                let what = self.ui_lang.t("voice call is unavailable", "голосовой вызов недоступен");
+                self.report_error(format!("{what}: {e:#}"));
                 self.mode = TalkMode::PushToTalk;
                 self.mode_tx.send_replace(self.mode);
                 self.emit(UiEvent::Mode { mode: self.mode.as_str().into() });
@@ -469,7 +473,7 @@ impl Session {
         while self.api_key.is_none() {
             let cmd = tokio::select! {
                 Some(req) = self.key_requests.recv() => {
-                    let result = self.try_key(&req.key).await;
+                    let result = self.try_key(&req.key, req.lang).await;
                     let _ = req.reply.send(result);
                     continue;
                 }
@@ -482,7 +486,7 @@ impl Session {
             match self.apply_setting(cmd) {
                 Ok(_) => {}
                 Err(UiCommand::SetApiKey { key }) => {
-                    let _ = self.try_key(&key).await; // outcome goes to UIs as an api_key event
+                    let _ = self.try_key(&key, self.ui_lang).await; // outcome goes to UIs as an api_key event
                 }
                 Err(UiCommand::ClearApiKey) => self.forget_key(),
                 Err(other) => tracing::debug!("no Gemini key yet, ignoring {other:?}"),
@@ -491,14 +495,14 @@ impl Session {
     }
 
     /// Validates `raw` with a throwaway Gemini session, then saves and adopts it.
-    /// Ok = hint of the adopted key, Err = why it was refused (also sent to UIs).
-    async fn try_key(&mut self, raw: &str) -> std::result::Result<String, String> {
-        let key = match apikey::normalize(raw) {
+    /// Ok = hint of the adopted key, Err = why it was refused, in `reply_lang`
+    /// (UIs get it in theirs).
+    async fn try_key(&mut self, raw: &str, reply_lang: crate::i18n::UiLang) -> std::result::Result<String, String> {
+        let key = match apikey::normalize(raw, self.ui_lang) {
             Ok(k) => k,
             Err(e) => {
-                let why = format!("{e}");
-                self.publish_key(Some(why.clone()));
-                return Err(why);
+                self.publish_key(Some(format!("{e}")));
+                return Err(apikey::normalize(raw, reply_lang).err().map(|e| format!("{e}")).unwrap_or_default());
             }
         };
         tracing::info!("checking new Gemini key {}", apikey::hint(&key));
@@ -507,15 +511,16 @@ impl Session {
             Err(e) => {
                 let message = format!("{e:#}");
                 tracing::warn!("new Gemini key rejected: {message}");
-                let why = apikey::explain_error(&message).map(Into::into).unwrap_or(message);
-                self.publish_key(Some(why.clone()));
-                return Err(why);
+                let why = |lang| apikey::explain_error(&message, lang).map(String::from).unwrap_or(message.clone());
+                self.publish_key(Some(why(self.ui_lang)));
+                return Err(why(reply_lang));
             }
         }
         if let Err(e) = apikey::save(&self.cfg.key_file, &key) {
             // Still usable for this run; say why it won't survive a restart.
             tracing::error!("{e:#}");
-            self.emit(UiEvent::Error { message: format!("Ключ работает, но не сохранился: {e:#}") });
+            let what = self.ui_lang.t("The key works but wasn't saved", "Ключ работает, но не сохранился");
+            self.emit(UiEvent::Error { message: format!("{what}: {e:#}") });
         } else {
             tracing::info!("Gemini key saved to {}", self.cfg.key_file.display());
         }
@@ -613,10 +618,11 @@ impl Session {
                 None => tracing::warn!("unknown PTT button `{button}`"),
             },
             UiCommand::StartPairing => {
-                let pairing = self.pairing.clone();
-                tokio::spawn(async move { pairing.start().await });
+                let (pairing, lang) = (self.pairing.clone(), self.ui_lang);
+                tokio::spawn(async move { pairing.start(lang).await });
             }
             UiCommand::StopPairing => self.pairing.stop(),
+            UiCommand::SetUiLanguage { language } => self.ui_lang = language,
             UiCommand::GameInfo(info) => {
                 let current = self.game_rx.borrow().as_ref().map(|g| g.appid);
                 // Only the first report per game reshapes the prompt; later ones (plugin
@@ -665,7 +671,7 @@ impl Session {
         };
         match cmd {
             UiCommand::SetApiKey { key } => {
-                if self.try_key(&key).await.is_ok() {
+                if self.try_key(&key, self.ui_lang).await.is_ok() {
                     return Ok(Flow::Reconnect);
                 }
             }
@@ -682,6 +688,7 @@ impl Session {
             | UiCommand::SetOverlay { .. }
             | UiCommand::StartPairing
             | UiCommand::StopPairing
+            | UiCommand::SetUiLanguage { .. }
             | UiCommand::GameInfo(_)
             | UiCommand::GetMemory
             | UiCommand::SetMemory { .. }

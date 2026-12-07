@@ -11,37 +11,19 @@ import {
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
 import type { AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
 import { DixieStore, GameStats, KeyStatus, MemoryStatus, PairingStatus, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
+import { Strings, UiLangSetting, resolveLang, strings } from "./i18n";
 
-const STATUS: Record<AvatarState, string> = {
-  connecting: "подключаюсь…",
-  idle: "на связи",
-  listening: "слушаю",
-  thinking: "думаю…",
-  looking: "смотрю на экран…",
-  speaking: "говорю",
-  error: "ошибка",
-};
+const MODES: TalkMode[] = ["ptt", "wake", "auto"];
+const CORNERS: Corner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
 
-const MODES: { data: TalkMode; label: string }[] = [
-  { data: "ptt", label: "Кнопкой" },
-  { data: "wake", label: "Голосом: «Дикси»" },
-  { data: "auto", label: "Слушает всегда" },
-];
-
-const CORNERS: { data: Corner; label: string }[] = [
-  { data: "top-right", label: "Справа сверху" },
-  { data: "top-left", label: "Слева сверху" },
-  { data: "bottom-right", label: "Справа снизу" },
-  { data: "bottom-left", label: "Слева снизу" },
-];
-
+/** Answer languages; "auto" is labelled per interface language. */
 const LANGUAGES: { data: Language; label: string }[] = [
-  { data: "auto", label: "Как я говорю" },
+  { data: "auto", label: "" },
   { data: "ru", label: "Русский" },
   { data: "uk", label: "Українська" },
   { data: "en", label: "English" },
@@ -52,52 +34,31 @@ const LANGUAGES: { data: Language; label: string }[] = [
 ];
 
 /** Gemini Live prebuilt voices, female first (Dixie is a she). "" = model default. */
-const VOICES: { data: string; label: string }[] = [
-  { data: "", label: "По умолчанию" },
-  ...(
-    [
-      ["Zephyr", "яркий"],
-      ["Kore", "уверенный"],
-      ["Leda", "юный"],
-      ["Aoede", "лёгкий"],
-      ["Callirrhoe", "спокойный"],
-      ["Autonoe", "звонкий"],
-      ["Despina", "плавный"],
-      ["Erinome", "чёткий"],
-      ["Laomedeia", "бодрый"],
-      ["Achernar", "мягкий"],
-      ["Gacrux", "зрелый"],
-      ["Pulcherrima", "напористый"],
-      ["Vindemiatrix", "нежный"],
-      ["Sulafat", "тёплый"],
-    ] as const
-  ).map(([data, mood]) => ({ data, label: `♀ ${data} · ${mood}` })),
-  ...(
-    [
-      ["Puck", "бодрый"],
-      ["Charon", "деловой"],
-      ["Fenrir", "азартный"],
-      ["Orus", "уверенный"],
-      ["Enceladus", "с придыханием"],
-      ["Iapetus", "чёткий"],
-      ["Umbriel", "спокойный"],
-      ["Algieba", "плавный"],
-      ["Algenib", "хрипловатый"],
-      ["Rasalgethi", "рассказчик"],
-      ["Alnilam", "твёрдый"],
-      ["Schedar", "ровный"],
-      ["Achird", "дружелюбный"],
-      ["Zubenelgenubi", "небрежный"],
-      ["Sadachbia", "живой"],
-      ["Sadaltager", "знающий"],
-    ] as const
-  ).map(([data, mood]) => ({ data, label: `♂ ${data} · ${mood}` })),
+const FEMALE_VOICES = [
+  "Zephyr", "Kore", "Leda", "Aoede", "Callirrhoe", "Autonoe", "Despina",
+  "Erinome", "Laomedeia", "Achernar", "Gacrux", "Pulcherrima", "Vindemiatrix", "Sulafat",
 ];
+const MALE_VOICES = [
+  "Puck", "Charon", "Fenrir", "Orus", "Enceladus", "Iapetus", "Umbriel", "Algieba",
+  "Algenib", "Rasalgethi", "Alnilam", "Schedar", "Achird", "Zubenelgenubi", "Sadachbia", "Sadaltager",
+];
+const VOICE_NAMES = ["", ...FEMALE_VOICES, ...MALE_VOICES];
+
+function voiceOptions(T: Strings): { data: string; label: string }[] {
+  const label = (sign: string) => (v: string) => ({ data: v, label: `${sign} ${v} · ${T.moods[v] ?? ""}` });
+  return [{ data: "", label: T.voiceDefault }, ...FEMALE_VOICES.map(label("♀")), ...MALE_VOICES.map(label("♂"))];
+}
+
+const UI_LANGS: UiLangSetting[] = ["auto", "en", "ru"];
+
+/** Strings of the current interface language, set by Content. */
+const TContext = createContext<Strings>(strings("en"));
+const useT = () => useContext(TContext);
 
 const settings = {
   get voice(): string {
     const v = localStorage.getItem("dixie.voice") ?? "";
-    return VOICES.some((x) => x.data === v) ? v : "";
+    return VOICE_NAMES.includes(v) ? v : "";
   },
   set voice(v: string) {
     localStorage.setItem("dixie.voice", v);
@@ -117,14 +78,14 @@ const settings = {
   },
   get corner(): Corner {
     const c = localStorage.getItem("dixie.corner") as Corner | null;
-    return c && CORNERS.some((x) => x.data === c) ? c : "top-right";
+    return c && CORNERS.includes(c) ? c : "top-right";
   },
   set corner(v: Corner) {
     localStorage.setItem("dixie.corner", v);
   },
   get mode(): TalkMode {
     const m = localStorage.getItem("dixie.mode") as TalkMode | null;
-    return m && MODES.some((x) => x.data === m) ? m : "ptt";
+    return m && MODES.includes(m) ? m : "ptt";
   },
   set mode(v: TalkMode) {
     localStorage.setItem("dixie.mode", v);
@@ -141,6 +102,13 @@ const settings = {
   },
   set spoilers(v: Spoilers) {
     localStorage.setItem("dixie.spoilers", v);
+  },
+  get uiLang(): UiLangSetting {
+    const l = localStorage.getItem("dixie.uiLang") as UiLangSetting | null;
+    return l && UI_LANGS.includes(l) ? l : "auto";
+  },
+  set uiLang(v: UiLangSetting) {
+    localStorage.setItem("dixie.uiLang", v);
   },
 };
 
@@ -186,6 +154,8 @@ function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
 
 function Content({ s }: { s: DixieStore }) {
   const snap = useSnapshot(s);
+  const [uiLang, setUiLang] = useState(settings.uiLang);
+  const T = strings(resolveLang(uiLang));
   const [button, setButton] = useState(settings.button);
   const [overlay, setOverlay] = useState({ enabled: settings.overlay, corner: settings.corner });
   const applyOverlay = (enabled: boolean, corner: Corner) => {
@@ -199,17 +169,17 @@ function Content({ s }: { s: DixieStore }) {
   const hasKey = snap.key?.set ?? true;
 
   return (
-    <>
+    <TContext.Provider value={T}>
       <PanelSection>
         <PanelSectionRow>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <AvatarView s={s} state={snap.state} />
             <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
-              <div style={{ fontSize: "15px" }}>{statusText(snap, button)}</div>
+              <div style={{ fontSize: "15px" }}>{statusText(T, snap, button)}</div>
               {snap.connected && hasKey && (
                 <div style={{ fontSize: "12px", opacity: 0.6, wordBreak: "break-word" }}>
-                  {snap.game ? `🎮 ${snap.game}` : "игра не найдена"}
-                  {snap.game && statsText(snap.stats)}
+                  {snap.game ? `🎮 ${snap.game}` : T.noGame}
+                  {snap.game && statsText(T, snap.stats)}
                 </div>
               )}
             </div>
@@ -253,23 +223,17 @@ function Content({ s }: { s: DixieStore }) {
 
       {snap.connected && snap.key && !snap.key.set && <KeySection s={s} status={snap.key} pairing={snap.pairing} />}
 
-      <PanelSection title="Управление">
+      <PanelSection title={T.controls}>
         <PanelSectionRow>
           <ButtonItem layout="below" disabled={!snap.connected || !hasKey} onClick={() => s.send({ type: "screenshot" })}>
-            📸 Показать экран
+            {T.showScreen}
           </ButtonItem>
         </PanelSectionRow>
         <PanelSectionRow>
           <DropdownItem
-            label="Как звать Дикси"
-            description={
-              snap.mode === "wake"
-                ? "Скажи «Дикси, …». Микрофон открыт всегда, около 2% CPU"
-                : snap.mode === "auto"
-                  ? "Дикси слышит всё, включая звук игры"
-                  : `Держи ${button}, пока говоришь`
-            }
-            rgOptions={MODES}
+            label={T.callHow}
+            description={snap.mode === "wake" ? T.modeWake : snap.mode === "auto" ? T.modeAuto : T.modePtt(button)}
+            rgOptions={MODES.map((m) => ({ data: m, label: T.modes[m] }))}
             selectedOption={snap.mode ?? settings.mode}
             disabled={!snap.connected}
             onChange={(o) => {
@@ -281,8 +245,8 @@ function Content({ s }: { s: DixieStore }) {
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
-            label="Окно поверх игры"
-            description="Дикси в углу экрана, пока слушает или говорит"
+            label={T.overlay}
+            description={T.overlayDesc}
             checked={overlay.enabled}
             disabled={!snap.connected}
             onChange={(on) => applyOverlay(on, overlay.corner)}
@@ -291,8 +255,8 @@ function Content({ s }: { s: DixieStore }) {
         {overlay.enabled && (
           <PanelSectionRow>
             <DropdownItem
-              label="Угол"
-              rgOptions={CORNERS}
+              label={T.corner}
+              rgOptions={CORNERS.map((c) => ({ data: c, label: T.corners[c] }))}
               selectedOption={overlay.corner}
               disabled={!snap.connected}
               onChange={(o) => applyOverlay(true, o.data as Corner)}
@@ -301,9 +265,9 @@ function Content({ s }: { s: DixieStore }) {
         )}
         <PanelSectionRow>
           <DropdownItem
-            label="Язык ответов"
-            description="Сменится после текущего ответа"
-            rgOptions={LANGUAGES}
+            label={T.answerLang}
+            description={T.answerLangDesc}
+            rgOptions={LANGUAGES.map((l) => (l.data === "auto" ? { ...l, label: T.answerAuto } : l))}
             selectedOption={snap.language ?? settings.language}
             disabled={!snap.connected}
             onChange={(o) => {
@@ -315,9 +279,9 @@ function Content({ s }: { s: DixieStore }) {
         </PanelSectionRow>
         <PanelSectionRow>
           <DropdownItem
-            label="Голос"
-            description="Сменится после текущего ответа, Дикси скажет фразу новым голосом"
-            rgOptions={VOICES}
+            label={T.voice}
+            description={T.voiceDesc}
+            rgOptions={voiceOptions(T)}
             selectedOption={snap.voice ?? settings.voice}
             disabled={!snap.connected}
             onChange={(o) => {
@@ -329,10 +293,8 @@ function Content({ s }: { s: DixieStore }) {
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
-            label="Без спойлеров"
-            description={
-              snap.spoilers === "direct" ? "Дикси сразу говорит решение" : "Сначала намёк, решение — если попросишь"
-            }
+            label={T.noSpoilers}
+            description={snap.spoilers === "direct" ? T.spoilersDirect : T.spoilersHints}
             checked={snap.spoilers !== "direct"}
             disabled={!snap.connected}
             onChange={(on) => {
@@ -345,7 +307,7 @@ function Content({ s }: { s: DixieStore }) {
         {ptt && (
           <PanelSectionRow>
             <DropdownItem
-              label="Кнопка"
+              label={T.button}
               rgOptions={PTT_BUTTONS.map((b) => ({ data: b, label: b }))}
               selectedOption={button}
               onChange={(o) => {
@@ -356,51 +318,68 @@ function Content({ s }: { s: DixieStore }) {
             />
           </PanelSectionRow>
         )}
+        <PanelSectionRow>
+          <DropdownItem
+            label={T.uiLang}
+            rgOptions={UI_LANGS.map((l) => ({
+              data: l,
+              label: l === "auto" ? T.uiLangAuto : l === "en" ? "English" : "Русский",
+            }))}
+            selectedOption={uiLang}
+            onChange={(o) => {
+              const l = o.data as UiLangSetting;
+              settings.uiLang = l;
+              setUiLang(l);
+              s.setUiLanguage(resolveLang(l));
+            }}
+          />
+        </PanelSectionRow>
       </PanelSection>
 
       {snap.connected && hasKey && snap.memory && <MemorySection s={s} memory={snap.memory} />}
 
       {snap.connected && snap.key?.set && <KeySection s={s} status={snap.key} pairing={snap.pairing} />}
-    </>
+    </TContext.Provider>
   );
 }
 
-function statsText(stats: GameStats | null): string {
+function statsText(T: Strings, stats: GameStats | null): string {
   if (!stats) return "";
   const parts: string[] = [];
   if (stats.playtimeMin) {
-    parts.push(stats.playtimeMin < 60 ? `${stats.playtimeMin} мин` : `${Math.round(stats.playtimeMin / 60)} ч`);
+    parts.push(stats.playtimeMin < 60 ? T.minutes(stats.playtimeMin) : T.hours(Math.round(stats.playtimeMin / 60)));
   }
   if (stats.achievements) parts.push(`🏆 ${stats.achievements.unlocked}/${stats.achievements.total}`);
   return parts.length ? ` · ${parts.join(" · ")}` : "";
 }
 
-function daysAgo(unix: number): string {
+function daysAgo(T: Strings, unix: number): string {
   const days = Math.floor((Date.now() / 1000 - unix) / 86400);
-  return days <= 0 ? "сегодня" : days === 1 ? "вчера" : `${days} дн. назад`;
+  return days <= 0 ? T.today : days === 1 ? T.yesterday : T.daysAgo(days);
 }
 
 /** Notes Dixie keeps between sessions, per game: on/off, what she remembers, forget. */
 function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
+  const T = useT();
   const [open, setOpen] = useState(false);
-  const about = memory.game ? `про «${memory.game}»` : "вне игр";
+  const about = T.about(memory.game);
   const forget = () =>
     showModal(
       <ConfirmModal
-        strTitle="Забыть заметки?"
-        strDescription={`Дикси забудет всё, что помнит ${about}.`}
-        strOKButtonText="Забыть"
-        strCancelButtonText="Отмена"
+        strTitle={T.forgetNotesTitle}
+        strDescription={T.forgetNotesDesc(about)}
+        strOKButtonText={T.forget}
+        strCancelButtonText={T.cancel}
         bDestructiveWarning
         onOK={() => s.forgetMemory()}
       />,
     );
   return (
-    <PanelSection title="Память">
+    <PanelSection title={T.memory}>
       <PanelSectionRow>
         <ToggleField
-          label="Помнить разговоры"
-          description="Заметки по каждой игре: где ты, на чём застрял, какие подсказки уже были"
+          label={T.remember}
+          description={T.rememberDesc}
           checked={memory.enabled}
           onChange={(on) => s.setMemory(on)}
         />
@@ -408,7 +387,7 @@ function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
       {memory.enabled && !memory.text && (
         <PanelSectionRow>
           <div style={{ fontSize: "12px", opacity: 0.6 }}>
-            Пока пусто {about}. Заметки появятся через пару минут после разговора.
+            {T.memoryEmpty(about)}
           </div>
         </PanelSectionRow>
       )}
@@ -416,7 +395,7 @@ function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
         <>
           <PanelSectionRow>
             <ButtonItem layout="below" onClick={() => setOpen(!open)}>
-              {open ? "Скрыть заметки" : `🧠 Что Дикси помнит ${about}`}
+              {open ? T.memoryHide : T.memoryShow(about)}
             </ButtonItem>
           </PanelSectionRow>
           {open && (
@@ -424,14 +403,16 @@ function MemorySection({ s, memory }: { s: DixieStore; memory: MemoryStatus }) {
               <div style={{ fontSize: "12px", opacity: 0.85, whiteSpace: "pre-wrap", lineHeight: 1.4 }}>
                 {memory.text}
                 {memory.updated && (
-                  <div style={{ opacity: 0.6, marginTop: "4px" }}>обновлено {daysAgo(memory.updated)}</div>
+                  <div style={{ opacity: 0.6, marginTop: "4px" }}>
+                    {T.updated} {daysAgo(T, memory.updated)}
+                  </div>
                 )}
               </div>
             </PanelSectionRow>
           )}
           <PanelSectionRow>
             <ButtonItem layout="below" onClick={forget}>
-              Забыть {about}
+              {T.forgetAbout(about)}
             </ButtonItem>
           </PanelSectionRow>
         </>
@@ -446,6 +427,7 @@ const restartCore = callable<[], boolean>("restart_core");
 
 /** While the panel can't reach the core: what the plugin backend knows about it. */
 function CoreProblem() {
+  const T = useT();
   const [st, setSt] = useState<CoreStatus | null>(null);
   useEffect(() => {
     let alive = true;
@@ -464,11 +446,7 @@ function CoreProblem() {
     <>
       <PanelSectionRow>
         <div style={{ fontSize: "12px", opacity: 0.8, wordBreak: "break-word" }}>
-          {external
-            ? "Порт 7777 занят другим ядром Дикси (старый сервис?). Останови его: systemctl --user disable --now dixie"
-            : st.running
-              ? "Ядро запущено, подключаюсь…"
-              : `Ядро остановилось (${st.status}). Лог: ${st.log}`}
+          {external ? T.portBusy : st.running ? T.coreStarting : T.coreStopped(st.status, st.log)}
         </div>
       </PanelSectionRow>
       {!external && !st.running && st.tail.length > 0 && (
@@ -483,7 +461,7 @@ function CoreProblem() {
       {!external && (
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => restartCore()}>
-            Перезапустить ядро
+            {T.restartCore}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -491,12 +469,12 @@ function CoreProblem() {
   );
 }
 
-function statusText(snap: Snapshot, button: PttButton): string {
-  if (!snap.connected) return "ядро Дикси не запущено";
-  if (snap.key && !snap.key.set) return "нужен ключ Gemini";
-  let text = STATUS[snap.state];
-  if (snap.state === "idle" && snap.mode === "ptt") text += ` · держи ${button}`;
-  if (snap.state === "idle" && snap.mode === "wake") text += " · скажи «Дикси»";
+function statusText(T: Strings, snap: Snapshot, button: PttButton): string {
+  if (!snap.connected) return T.coreDown;
+  if (snap.key && !snap.key.set) return T.needKey;
+  let text = T.status[snap.state];
+  if (snap.state === "idle" && snap.mode === "ptt") text += ` · ${T.holdButton(button)}`;
+  if (snap.state === "idle" && snap.mode === "wake") text += ` · ${T.sayName}`;
   return text;
 }
 
@@ -505,6 +483,7 @@ function statusText(snap: Snapshot, button: PttButton): string {
  * The key goes to the core, which checks it with Google before saving; it never comes back.
  */
 function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; pairing: PairingStatus | null }) {
+  const T = useT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const showForm = !status.set || editing;
@@ -520,28 +499,27 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
   const forget = () =>
     showModal(
       <ConfirmModal
-        strTitle="Забыть ключ Gemini?"
-        strDescription="Дикси замолчит, пока не введёшь ключ снова."
-        strOKButtonText="Забыть"
-        strCancelButtonText="Отмена"
+        strTitle={T.forgetKeyTitle}
+        strDescription={T.forgetKeyDesc}
+        strOKButtonText={T.forget}
+        strCancelButtonText={T.cancel}
         bDestructiveWarning
         onOK={() => s.clearApiKey()}
       />,
     );
 
   return (
-    <PanelSection title="Ключ Gemini">
+    <PanelSection title={T.key}>
       {!status.set && (
         <PanelSectionRow>
           <div style={{ fontSize: "12px", opacity: 0.8, lineHeight: 1.4 }}>
-            Дикси говорит через Google Gemini. Нужен свой ключ: бесплатный, создаётся за минуту в Google AI
-            Studio под твоим Google-аккаунтом.
+            {T.keyIntro}
           </div>
         </PanelSectionRow>
       )}
       {status.set && !editing && (
         <PanelSectionRow>
-          <div style={{ fontSize: "13px", opacity: 0.8 }}>✓ ключ {status.hint} работает</div>
+          <div style={{ fontSize: "13px", opacity: 0.8 }}>{T.keyWorks(status.hint ?? "")}</div>
         </PanelSectionRow>
       )}
       {showForm && pairing && <PairingView s={s} pairing={pairing} />}
@@ -549,21 +527,21 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
         <>
           <PanelSectionRow>
             <ButtonItem layout="below" onClick={() => s.startPairing()}>
-              📱 Ввести с телефона
+              {T.fromPhone}
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
-            <div style={{ fontSize: "12px", opacity: 0.6, textAlign: "center" }}>или здесь, на Deck</div>
+            <div style={{ fontSize: "12px", opacity: 0.6, textAlign: "center" }}>{T.orHere}</div>
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem layout="below" onClick={() => Navigation.NavigateToExternalWeb(AI_STUDIO_URL)}>
-              Получить ключ: aistudio.google.com
+              {T.getKey}
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
             <TextField
-              label="Вставь ключ"
-              description="Из Google AI Studio: AIza… или AQ.…"
+              label={T.pasteKey}
+              description={T.pasteKeyDesc}
               bIsPassword
               bShowClearAction
               value={draft}
@@ -573,7 +551,7 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem layout="below" disabled={status.checking || draft.trim() === ""} onClick={() => s.setApiKey(draft)}>
-              {status.checking ? "Проверяю…" : "Сохранить"}
+              {status.checking ? T.checking : T.save}
             </ButtonItem>
           </PanelSectionRow>
         </>
@@ -586,7 +564,7 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
       {status.set && !editing && (
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => setEditing(true)}>
-            Сменить ключ
+            {T.changeKey}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -603,7 +581,7 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
                 : forget
             }
           >
-            {editing ? "Отмена" : "Забыть ключ"}
+            {editing ? T.cancel : T.forgetKey}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -613,11 +591,12 @@ function KeySection({ s, status, pairing }: { s: DixieStore; status: KeyStatus; 
 
 /** QR code with a one-time LAN link: the phone opens a form and sends the key to the core. */
 function PairingView({ s, pairing }: { s: DixieStore; pairing: PairingStatus }) {
+  const T = useT();
   return (
     <>
       {pairing.starting && (
         <PanelSectionRow>
-          <div style={{ fontSize: "13px", opacity: 0.8 }}>Готовлю ссылку…</div>
+          <div style={{ fontSize: "13px", opacity: 0.8 }}>{T.pairingStarting}</div>
         </PanelSectionRow>
       )}
       {pairing.qrSvg && (
@@ -633,8 +612,7 @@ function PairingView({ s, pairing }: { s: DixieStore; pairing: PairingStatus }) 
       {pairing.url && (
         <PanelSectionRow>
           <div style={{ fontSize: "12px", opacity: 0.8, lineHeight: 1.4 }}>
-            Наведи камеру телефона на код, открой ссылку, вставь ключ и нажми «Отправить на Deck». Телефон должен
-            быть в той же Wi-Fi сети. Ссылка работает 10 минут.
+            {T.pairingHelp}
             <div style={{ opacity: 0.6, marginTop: "4px", wordBreak: "break-all" }}>{pairing.url}</div>
           </div>
         </PanelSectionRow>
@@ -642,8 +620,7 @@ function PairingView({ s, pairing }: { s: DixieStore; pairing: PairingStatus }) 
       {pairing.url && (
         <PanelSectionRow>
           <div style={{ fontSize: "12px", opacity: 0.6, lineHeight: 1.4 }}>
-            Не открывается? Включи на телефоне Wi-Fi (не мобильный интернет) и выключи VPN. В гостевых и
-            публичных сетях устройства не видят друг друга: тогда нажми «Отмена» и введи ключ на Deck.
+            {T.pairingTrouble}
           </div>
         </PanelSectionRow>
       )}
@@ -654,7 +631,7 @@ function PairingView({ s, pairing }: { s: DixieStore; pairing: PairingStatus }) 
       )}
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={() => s.stopPairing()}>
-          {pairing.error ? "Назад" : "Отмена"}
+          {pairing.error ? T.back : T.cancel}
         </ButtonItem>
       </PanelSectionRow>
     </>
@@ -676,12 +653,13 @@ export default definePlugin(() => {
   store = new DixieStore(settings.mode, settings.button, settings.spoilers, settings.language);
   store.overlay = { enabled: settings.overlay, corner: settings.corner };
   store.desiredVoice = settings.voice;
+  store.uiLanguage = resolveLang(settings.uiLang);
   const s = store;
   s.send({ type: "log", message: "plugin loaded" });
 
   return {
     name: "Dixie",
-    titleView: <div className={staticClasses.Title}>Дикси</div>,
+    titleView: <div className={staticClasses.Title}>{strings(resolveLang(settings.uiLang)).name}</div>,
     content: <Content s={s} />,
     icon: <DixieIcon />,
     onDismount() {
