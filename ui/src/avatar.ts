@@ -1,20 +1,16 @@
-import type { AvatarState } from "./protocol";
+import type { AvatarSpec, AvatarState } from "./protocol";
 
 /**
  * Layered portrait avatar on a canvas: a still photo plus soft-edged patches
  * (mouth half/open, eyes closed) cross-faded by voice loudness and blinking,
  * an additive neon layer, and cyberpunk overlays per state.
- * Layers come from tools/avatar/build_assets.py (ui/public/avatar).
+ * Layers come from an avatar pack (ui/public/avatars/<id>, docs/avatars.md).
  */
 
 /** Cap redraws; 30 fps is plenty for a talking head and halves the cost. */
 const FPS = 30;
-/** Strongest blend of the wide-open mouth layer (it looks like shouting at full). */
-const MAX_OPEN = 0.35;
-/** Layer pixel size (square). */
+/** Layer pixel size (square); eye coordinates are in this space. */
 const SRC = 640;
-/** Iris centre of the cybernetic eye in layer pixels (only that one glows). */
-const EYES: [number, number][] = [[404, 212]];
 
 const TINT: Record<AvatarState, string> = {
   connecting: "#8a8f98",
@@ -30,10 +26,13 @@ const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
 type Layers = {
   base: HTMLImageElement;
-  mouthHalf: HTMLImageElement;
-  mouthOpen: HTMLImageElement;
-  eyesClosed: HTMLImageElement;
-  glow: HTMLImageElement;
+  mouthHalf: HTMLImageElement | null;
+  mouthOpen: HTMLImageElement | null;
+  eyesClosed: HTMLImageElement | null;
+  glow: HTMLImageElement | null;
+  eyes: [number, number][];
+  maxOpen: number;
+  tint: Record<AvatarState, string>;
 };
 
 function load(src: string): Promise<HTMLImageElement> {
@@ -73,21 +72,48 @@ export class Avatar {
   private flashUntil = 0;
   private glitchUntil = 0;
   private nextGlitch = 0;
+  /** Key of the pack being shown or loaded (id + origin), to skip repeat loads. */
+  private loading = "";
 
+  /** `origin` prefixes the pack's server paths ("" = same origin as the page). */
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    assets = "/avatar/",
+    private readonly origin = "",
   ) {
     this.ctx = canvas.getContext("2d")!;
-    const file = (n: string) => load(`${assets}${n}.webp`);
-    Promise.all([file("base"), file("mouth-half"), file("mouth-open"), file("eyes-closed"), file("glow")])
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Switch to a pack; the old one stays on screen until the new layers load. */
+  setPack(spec: AvatarSpec | null): void {
+    const key = spec ? `${spec.id}@${spec.base_url}` : "";
+    if (key === this.loading) return;
+    this.loading = key;
+    if (!spec) {
+      this.layers = null;
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      return;
+    }
+    const url = (f: string) => `${this.origin}${spec.base_url}${encodeURIComponent(f)}`;
+    const opt = (f?: string) => (f ? load(url(f)).catch(() => null) : Promise.resolve(null));
+    const L = spec.layers;
+    Promise.all([load(url(L.base)), opt(L.mouth_half), opt(L.mouth_open), opt(L.eyes_closed), opt(L.glow)])
       .then(([base, mouthHalf, mouthOpen, eyesClosed, glow]) => {
-        this.layers = { base, mouthHalf, mouthOpen, eyesClosed, glow };
+        if (this.loading !== key) return; // another pack was picked meanwhile
+        this.layers = {
+          base,
+          mouthHalf,
+          mouthOpen,
+          eyesClosed,
+          glow,
+          eyes: spec.eyes,
+          maxOpen: spec.max_open,
+          tint: { ...TINT, ...spec.tint },
+        };
         this.red = tinted(base, "#ff2050");
         this.cyan = tinted(base, "#20f0ff");
       })
       .catch((e) => console.warn("[Dixie] avatar:", e));
-    this.raf = requestAnimationFrame(this.frame);
   }
 
   destroy(): void {
@@ -128,7 +154,7 @@ export class Avatar {
     const S = this.canvas.width;
     const k = S / SRC;
     const t = now / 1000;
-    const tint = TINT[state];
+    const tint = L.tint[state];
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
@@ -144,15 +170,15 @@ export class Avatar {
       this.nextGlitch = now + (state === "error" ? 400 : 900) + Math.random() * 900;
     }
     const glitch = now < this.glitchUntil;
+    ctx.drawImage(L.base, 0, 0, SRC, SRC);
     if (glitch) {
-      ctx.drawImage(L.base, 0, 0);
+      // Source rect in the image's own pixels (packs are 640, but don't rely on it).
+      const k = L.base.naturalWidth / SRC || 1;
       for (let i = 0; i < 5; i++) {
         const y = Math.random() * SRC;
         const h = 6 + Math.random() * 30;
-        ctx.drawImage(L.base, 0, y, SRC, h, (Math.random() - 0.5) * 24, y, SRC, h);
+        ctx.drawImage(L.base, 0, y * k, SRC * k, h * k, (Math.random() - 0.5) * 24, y, SRC, h);
       }
-    } else {
-      ctx.drawImage(L.base, 0, 0);
     }
 
     // Mouth: cross-fade closed -> half -> open by voice loudness.
@@ -160,14 +186,14 @@ export class Avatar {
     this.mouth += (mouthTarget - this.mouth) * (mouthTarget > this.mouth ? 0.5 : 0.3);
     // Mostly the half-open mouth; the wide "ah" only shows faintly on loud peaks.
     const half = clamp(this.mouth * 2);
-    const open = clamp((this.mouth - 0.7) * 1.6) * MAX_OPEN;
-    if (half > 0.02) {
+    const open = clamp((this.mouth - 0.7) * 1.6) * L.maxOpen;
+    if (half > 0.02 && L.mouthHalf) {
       ctx.globalAlpha = half;
-      ctx.drawImage(L.mouthHalf, 0, 0);
+      ctx.drawImage(L.mouthHalf, 0, 0, SRC, SRC);
     }
-    if (open > 0.02) {
+    if (open > 0.02 && L.mouthOpen) {
       ctx.globalAlpha = open;
-      ctx.drawImage(L.mouthOpen, 0, 0);
+      ctx.drawImage(L.mouthOpen, 0, 0, SRC, SRC);
     }
 
     // Blink every 2.5-6 s, ~150 ms.
@@ -177,9 +203,9 @@ export class Avatar {
       if (p >= 1) {
         this.blinkStart = -1;
         this.nextBlink = now + 2500 + Math.random() * 3500;
-      } else {
+      } else if (L.eyesClosed) {
         ctx.globalAlpha = 1 - Math.abs(p * 2 - 1);
-        ctx.drawImage(L.eyesClosed, 0, 0);
+        ctx.drawImage(L.eyesClosed, 0, 0, SRC, SRC);
       }
     }
 
@@ -187,8 +213,8 @@ export class Avatar {
     if (glitch && this.red && this.cyan) {
       ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = 0.35;
-      ctx.drawImage(this.red, -5, 0);
-      ctx.drawImage(this.cyan, 5, 0);
+      ctx.drawImage(this.red, -5, 0, SRC, SRC);
+      ctx.drawImage(this.cyan, 5, 0, SRC, SRC);
       ctx.globalCompositeOperation = "source-over";
     }
 
@@ -202,14 +228,16 @@ export class Avatar {
       : 0.3 + Math.sin(t * 1.4) * 0.08;
     this.glow += (glowTarget - this.glow) * 0.35;
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = clamp(this.glow);
-    ctx.drawImage(L.glow, 0, 0);
-    if (this.glow > 1) {
-      ctx.globalAlpha = clamp(this.glow - 1);
-      ctx.drawImage(L.glow, 0, 0);
+    if (L.glow) {
+      ctx.globalAlpha = clamp(this.glow);
+      ctx.drawImage(L.glow, 0, 0, SRC, SRC);
+      if (this.glow > 1) {
+        ctx.globalAlpha = clamp(this.glow - 1);
+        ctx.drawImage(L.glow, 0, 0, SRC, SRC);
+      }
     }
     ctx.globalAlpha = clamp(0.25 + this.glow * 0.5);
-    for (const [x, y] of EYES) {
+    for (const [x, y] of L.eyes) {
       const g = ctx.createRadialGradient(x, y, 0, x, y, 26);
       g.addColorStop(0, tint);
       g.addColorStop(1, "transparent");

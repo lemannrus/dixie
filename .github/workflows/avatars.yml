@@ -1,0 +1,44 @@
+name: Avatar packs
+
+# Community avatars arrive as pull requests adding ui/public/avatars/<id>/.
+# Checks every pack against docs/avatars.md and uploads a preview strip of the
+# changed ones (idle | talking | wide mouth | blink | glow) for review.
+on:
+  pull_request:
+    paths:
+      - "ui/public/avatars/**"
+      - "tools/avatar/check.py"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow==11.*
+
+      - name: Check all packs
+        run: python3 tools/avatar/check.py --all
+
+      - name: Previews of changed packs
+        if: always()
+        run: |
+          mkdir -p previews
+          git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" -- ui/public/avatars \
+            | cut -d/ -f4 | sort -u | while read -r id; do
+              [ -d "ui/public/avatars/$id" ] || continue
+              python3 tools/avatar/check.py "ui/public/avatars/$id" --preview "previews/$id.png" || true
+            done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: avatar-previews
+          path: previews/
+          if-no-files-found: ignore

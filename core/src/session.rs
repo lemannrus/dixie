@@ -44,6 +44,9 @@ pub struct Controls {
     pub game_rx: watch::Receiver<Option<Game>>,
     pub ptt_selection: PttSelection,
     pub overlay: crate::overlay::Control,
+    /// Selected avatar pack id (None = no pack installed).
+    pub avatar_tx: watch::Sender<Option<String>>,
+    pub avatars: crate::avatars::Library,
 }
 
 /// Ways a Gemini key arrives besides the UI WebSocket: the phone pairing page.
@@ -86,6 +89,8 @@ pub struct Session {
     game_rx: watch::Receiver<Option<Game>>,
     ptt_selection: PttSelection,
     overlay: crate::overlay::Control,
+    avatar_tx: watch::Sender<Option<String>>,
+    avatars: crate::avatars::Library,
     commands: mpsc::Receiver<UiCommand>,
     mic: mpsc::Receiver<Vec<i16>>,
     last_sent: std::time::Instant,
@@ -130,7 +135,18 @@ impl Session {
         mic: mpsc::Receiver<Vec<i16>>,
         keys: KeySources,
     ) -> Self {
-        let Controls { mode_tx, spoilers_tx, language_tx, voice_tx, key_tx, game_rx, ptt_selection, overlay } = controls;
+        let Controls {
+            mode_tx,
+            spoilers_tx,
+            language_tx,
+            voice_tx,
+            key_tx,
+            game_rx,
+            ptt_selection,
+            overlay,
+            avatar_tx,
+            avatars,
+        } = controls;
         Self {
             voice_tx,
             greet_pending: false,
@@ -147,6 +163,8 @@ impl Session {
             key_tx,
             ptt_selection,
             overlay,
+            avatar_tx,
+            avatars,
             last_sent: std::time::Instant::now(),
             mode: cfg.mode,
             spoilers: cfg.spoilers,
@@ -610,6 +628,20 @@ impl Session {
                 }
                 None => tracing::warn!("unknown overlay corner `{corner}`"),
             },
+            UiCommand::SetAvatar { id } => {
+                match self.avatars.find(&id) {
+                    Some(pack) if self.avatar_tx.borrow().as_deref() != Some(id.as_str()) => {
+                        tracing::info!("avatar -> {id}");
+                        self.overlay.set_avatar(Some(pack));
+                        self.avatar_tx.send_replace(Some(id));
+                    }
+                    Some(_) => {}
+                    None => tracing::warn!("unknown or broken avatar `{id}`"),
+                }
+                // Always answer: the list may have changed, and the asker learns what's in use.
+                let current = self.avatar_tx.borrow().clone();
+                self.emit(self.avatars.event(current.as_deref()));
+            }
             UiCommand::SetPttButton { button } => match PttButton::parse(&button) {
                 Some(b) => {
                     tracing::info!("PTT button -> {b:?}");
@@ -686,6 +718,7 @@ impl Session {
             | UiCommand::SetLanguage { .. }
             | UiCommand::SetVoice { .. }
             | UiCommand::SetOverlay { .. }
+            | UiCommand::SetAvatar { .. }
             | UiCommand::StartPairing
             | UiCommand::StopPairing
             | UiCommand::SetUiLanguage { .. }

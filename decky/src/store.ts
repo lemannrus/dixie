@@ -1,7 +1,20 @@
-import type { AvatarState, Corner, Language, Role, Spoilers, TalkMode, UiCommand, UiEvent } from "./shared/protocol";
+import type {
+  AvatarEntry,
+  AvatarSpec,
+  AvatarState,
+  Corner,
+  Language,
+  Role,
+  Spoilers,
+  TalkMode,
+  UiCommand,
+  UiEvent,
+} from "./shared/protocol";
 import type { PttButton } from "./buttons";
 
 export const CORE_URL = "ws://127.0.0.1:7777/ws";
+/** The core's HTTP server: avatar layers come from here. */
+export const CORE_HTTP = "http://127.0.0.1:7777";
 const MAX_LINES = 6;
 
 export interface Line {
@@ -59,6 +72,9 @@ export interface Snapshot {
   pairing: PairingStatus | null;
   memory: MemoryStatus | null;
   stats: GameStats | null;
+  /** Avatar pack in use (null = none / not reported yet) and the installed packs. */
+  avatar: AvatarSpec | null;
+  avatars: AvatarEntry[];
 }
 
 /**
@@ -83,6 +99,8 @@ export class DixieStore {
   /** "" = model default. */
   desiredVoice = "";
   uiLanguage: "en" | "ru" = "en";
+  /** Avatar pack id; "" = whatever the core picked. */
+  desiredAvatar = "";
   overlay: { enabled: boolean; corner: Corner } = { enabled: true, corner: "top-right" };
 
   snap: Snapshot = {
@@ -100,6 +118,8 @@ export class DixieStore {
     pairing: null,
     memory: null,
     stats: null,
+    avatar: null,
+    avatars: [],
   };
   /** App id whose details the core already has (null = resend on next poll). */
   private infoSentFor: number | null = null;
@@ -139,6 +159,11 @@ export class DixieStore {
   setOverlay(enabled: boolean, corner: Corner): void {
     this.overlay = { enabled, corner };
     this.send({ type: "set_overlay", enabled, corner });
+  }
+
+  setAvatar(id: string): void {
+    this.desiredAvatar = id;
+    this.send({ type: "set_avatar", id });
   }
 
   setSpoilers(level: Spoilers): void {
@@ -321,6 +346,7 @@ export class DixieStore {
         this.send({ type: "set_ui_language", language: this.uiLanguage });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
         this.send({ type: "set_overlay", ...this.overlay });
+        if (this.desiredAvatar) this.send({ type: "set_avatar", id: this.desiredAvatar });
         // Before set_mode: both restart the session, these only once it's idle.
         if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
         if (ev.language !== this.desiredLanguage) this.send({ type: "set_language", language: this.desiredLanguage });
@@ -371,6 +397,9 @@ export class DixieStore {
         break;
       case "error":
         this.update({ error: ev.message });
+        break;
+      case "avatar":
+        this.update({ avatar: ev.current, avatars: ev.list });
         break;
       case "memory":
         this.update({ memory: { enabled: ev.enabled, game: ev.game, text: ev.text, updated: ev.updated } });

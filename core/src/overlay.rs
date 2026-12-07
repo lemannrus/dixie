@@ -3,15 +3,15 @@
 //!
 //! Same mechanism as MangoHud's mangoapp: a transparent 32-bit X11 window on
 //! gamescope's Xwayland (:0) flagged GAMESCOPE_EXTERNAL_OVERLAY, which gamescope
-//! composites above the game without giving it focus. The portrait layers
-//! (ui/public/avatar) are composited here in software: a few small layers at
-//! 30 fps, only while visible.
+//! composites above the game without giving it focus. The layers of the selected
+//! avatar pack (avatars.rs) are composited here in software: a few small layers
+//! at 30 fps, only while visible.
 
+use crate::avatars::{Pack, LAYER_PX};
 use crate::protocol::{AvatarState, UiEvent};
 use anyhow::{bail, Context, Result};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
 use x11rb::connection::Connection;
@@ -23,11 +23,8 @@ const FPS: u64 = 30;
 const LINGER: Duration = Duration::from_secs(4);
 const FADE: f32 = 0.2; // seconds
 const MARGIN: i16 = 16;
-/// Layer pixel size and the cybernetic eye centre in layer pixels (see ui/src/avatar.ts).
-const SRC: f32 = 640.0;
-const EYE: (f32, f32) = (404.0, 212.0);
-/// Strongest blend of the wide-open mouth.
-const MAX_OPEN: f32 = 0.35;
+/// Eye glow radius in layer pixels (see ui/src/avatar.ts).
+const EYE_RADIUS: f32 = 26.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corner {
@@ -61,6 +58,9 @@ struct Shared {
     corner: AtomicU8,
     state: AtomicU8,
     level: AtomicU32,
+    /// Selected avatar pack (None = none installed) and a counter bumped on change.
+    avatar: Mutex<Option<Pack>>,
+    avatar_gen: AtomicU32,
 }
 
 const STATES: [AvatarState; 7] = [
@@ -80,7 +80,14 @@ impl Control {
             corner: AtomicU8::new(corner as u8),
             state: AtomicU8::new(0),
             level: AtomicU32::new(0),
+            avatar: Mutex::new(None),
+            avatar_gen: AtomicU32::new(0),
         }))
+    }
+    /// Switch the portrait; the render thread reloads the layers.
+    pub fn set_avatar(&self, pack: Option<Pack>) {
+        *self.0.avatar.lock().unwrap() = pack;
+        self.0.avatar_gen.fetch_add(1, Relaxed);
     }
     pub fn set(&self, enabled: bool, corner: Corner) {
         self.0.enabled.store(enabled, Relaxed);
@@ -102,7 +109,6 @@ impl Control {
 /// waits for gamescope if it isn't running (Desktop Mode) and retries.
 pub fn spawn(
     control: Control,
-    assets: PathBuf,
     size: u32,
     mut state: watch::Receiver<AvatarState>,
     mut events: broadcast::Receiver<UiEvent>,
@@ -127,17 +133,12 @@ pub fn spawn(
         }
     });
     let _ = std::thread::Builder::new().name("overlay".into()).spawn(move || {
-        let layers = match Layers::load(&assets, size as usize) {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!("overlay disabled: {e:#}");
-                return;
-            }
-        };
+        let mut layers = Avatar { size: size as usize, seen: u32::MAX, layers: None };
         let display = std::env::var("DIXIE_OVERLAY_DISPLAY").unwrap_or_else(|_| ":0".into());
         let mut announced = false;
         loop {
-            match run(&display, &control, &layers) {
+            layers.refresh(&control);
+            match run(&display, &control, &mut layers) {
                 Ok(()) => {}
                 Err(e) if !announced => {
                     tracing::info!("overlay: {e:#}");
@@ -150,8 +151,38 @@ pub fn spawn(
     });
 }
 
+/// Layers of the selected pack, reloaded when the selection changes.
+struct Avatar {
+    size: usize,
+    seen: u32,
+    layers: Option<Layers>,
+}
+
+impl Avatar {
+    fn refresh(&mut self, control: &Control) {
+        let gen = control.0.avatar_gen.load(Relaxed);
+        if gen == self.seen {
+            return;
+        }
+        self.seen = gen;
+        let pack = control.0.avatar.lock().unwrap().clone();
+        let Some(pack) = pack else {
+            self.layers = None;
+            return;
+        };
+        match Layers::load(&pack, self.size) {
+            Ok(l) => {
+                tracing::info!("overlay avatar: {}", pack.id);
+                self.layers = Some(l);
+            }
+            // Keep the previous portrait rather than none.
+            Err(e) => tracing::warn!("overlay avatar `{}`: {e:#}", pack.id),
+        }
+    }
+}
+
 /// One X connection lifetime; returns when the X server goes away.
-fn run(dpy: &str, control: &Control, layers: &Layers) -> Result<()> {
+fn run(dpy: &str, control: &Control, avatar: &mut Avatar) -> Result<()> {
     let (conn, screen_num) = x11rb::connect(Some(dpy)).context("connect to X")?;
     let screen = conn.setup().roots[screen_num].clone();
     let atom = |name: &str, only_if_exists: bool| -> Result<u32> {
@@ -206,7 +237,7 @@ fn run(dpy: &str, control: &Control, layers: &Layers) -> Result<()> {
     conn.flush()?;
     tracing::info!("overlay ready on {dpy} ({sw}x{sh})");
 
-    let s = layers.size;
+    let s = avatar.size;
     let mut r = Renderer::new(s);
     let mut mapped = false;
     let mut fade = 0.0f32;
@@ -217,6 +248,7 @@ fn run(dpy: &str, control: &Control, layers: &Layers) -> Result<()> {
     let start = Instant::now();
     loop {
         let tick = Instant::now();
+        avatar.refresh(control);
         let state = control.state();
         if matches!(
             state,
@@ -224,7 +256,7 @@ fn run(dpy: &str, control: &Control, layers: &Layers) -> Result<()> {
         ) {
             last_active = tick;
         }
-        let want = control.0.enabled.load(Relaxed) && last_active.elapsed() < LINGER;
+        let want = control.0.enabled.load(Relaxed) && avatar.layers.is_some() && last_active.elapsed() < LINGER;
         let step = 1.0 / (FADE * FPS as f32);
         fade = (fade + if want { step } else { -step }).clamp(0.0, 1.0);
 
@@ -265,6 +297,7 @@ fn run(dpy: &str, control: &Control, layers: &Layers) -> Result<()> {
         }
         let (x, y) = position(corner, sw, sh, s as u16);
 
+        let Some(layers) = &avatar.layers else { continue };
         r.draw(layers, state, control.level(), start.elapsed().as_secs_f32(), fade, &mut buf);
         let put = conn.put_image(xproto::ImageFormat::Z_PIXMAP, win, gc, s as u16, s as u16, x, y, 0, 32, &buf)?;
         if first {
@@ -295,10 +328,14 @@ type Px = [f32; 4];
 struct Layers {
     size: usize,
     base: Vec<Px>,
-    mouth_half: Vec<Px>,
-    mouth_open: Vec<Px>,
-    eyes_closed: Vec<Px>,
-    glow: Vec<Px>,
+    mouth_half: Option<Vec<Px>>,
+    mouth_open: Option<Vec<Px>>,
+    eyes_closed: Option<Vec<Px>>,
+    glow: Option<Vec<Px>>,
+    /// Glowing eye centres in output pixels.
+    eyes: Vec<(f32, f32)>,
+    max_open: f32,
+    tint: [[f32; 3]; 7],
     /// Rounded-corner coverage times vignette darkening, per pixel.
     mask: Vec<f32>,
     vignette: Vec<f32>,
@@ -307,9 +344,9 @@ struct Layers {
 }
 
 impl Layers {
-    fn load(dir: &Path, size: usize) -> Result<Self> {
+    fn load(pack: &Pack, size: usize) -> Result<Self> {
         let load = |name: &str| -> Result<Vec<Px>> {
-            let path = dir.join(format!("{name}.webp"));
+            let path = pack.dir.join(name);
             let img = image::open(&path).with_context(|| format!("load {}", path.display()))?.to_rgba8();
             let img = image::imageops::resize(&img, size as u32, size as u32, image::imageops::FilterType::Lanczos3);
             Ok(img
@@ -337,13 +374,24 @@ impl Layers {
                 vignette[i] = 1.0 - ((d - 0.6) / 0.55).clamp(0.0, 1.0) * 0.8;
             }
         }
+        let files = &pack.manifest.layers;
+        let optional = |f: &Option<String>| f.as_deref().map(load).transpose();
+        let spec = pack.spec();
+        let k = n / LAYER_PX as f32;
+        let mut tint = [[0.0; 3]; 7];
+        for (i, s) in STATES.iter().enumerate() {
+            tint[i] = state_tint(*s, &spec.tint);
+        }
         Ok(Self {
             size,
-            base: load("base")?,
-            mouth_half: load("mouth-half")?,
-            mouth_open: load("mouth-open")?,
-            eyes_closed: load("eyes-closed")?,
-            glow: load("glow")?,
+            base: load(&files.base)?,
+            mouth_half: optional(&files.mouth_half)?,
+            mouth_open: optional(&files.mouth_open)?,
+            eyes_closed: optional(&files.eyes_closed)?,
+            glow: optional(&files.glow)?,
+            eyes: spec.eyes.iter().map(|[x, y]| (x * k, y * k)).collect(),
+            max_open: spec.max_open,
+            tint,
             mask,
             vignette,
             ring,
@@ -351,8 +399,11 @@ impl Layers {
     }
 }
 
-fn tint(state: AvatarState) -> [f32; 3] {
-    let hex: u32 = match state {
+/// State colour: the pack's override ("#rrggbb") or the default.
+fn state_tint(state: AvatarState, overrides: &std::collections::BTreeMap<String, String>) -> [f32; 3] {
+    let name = serde_json::to_value(state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    let custom = overrides.get(&name).and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok());
+    let hex: u32 = custom.unwrap_or(match state {
         AvatarState::Connecting => 0x8a8f98,
         AvatarState::Idle => 0xffb347,
         AvatarState::Listening => 0x3ff0ff,
@@ -360,7 +411,7 @@ fn tint(state: AvatarState) -> [f32; 3] {
         AvatarState::Looking => 0xfff27a,
         AvatarState::Speaking => 0xff9a3c,
         AvatarState::Error => 0xff3355,
-    };
+    });
     [((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
 }
 
@@ -391,7 +442,7 @@ impl Renderer {
         let target = if speaking { level.clamp(0.0, 1.0) } else { 0.0 };
         self.mouth += (target - self.mouth) * if target > self.mouth { 0.5 } else { 0.3 };
         let half = (self.mouth * 2.0).clamp(0.0, 1.0);
-        let open = ((self.mouth - 0.7) * 1.6).clamp(0.0, 1.0) * MAX_OPEN;
+        let open = ((self.mouth - 0.7) * 1.6).clamp(0.0, 1.0) * l.max_open;
 
         if self.blink_start.is_none() && t > self.next_blink {
             self.blink_start = Some(t);
@@ -416,27 +467,36 @@ impl Renderer {
             AvatarState::Idle => 0.3 + (t * 1.4).sin() * 0.08,
         };
         self.glow += (glow_target - self.glow) * 0.35;
-        let tint = tint(state);
+        let tint = l.tint[STATES.iter().position(|&x| x == state).unwrap_or(0)];
         let ring_alpha = if state == AvatarState::Listening { 0.6 + (t * 5.0).sin() * 0.3 } else { 0.45 };
         let thinking_dim = if state == AvatarState::Thinking { 0.9 + (t * 6.0).sin() * 0.06 } else { 1.0 };
 
         let s = l.size;
-        let (ex, ey) = (EYE.0 / SRC * s as f32, EYE.1 / SRC * s as f32);
-        let er = 26.0 / SRC * s as f32;
+        let er = EYE_RADIUS / LAYER_PX as f32 * s as f32;
         let eye_alpha = (0.25 + self.glow * 0.5).clamp(0.0, 1.0);
 
         for i in 0..s * s {
             let mut p = l.base[i];
-            over(&mut p, l.mouth_half[i], half);
-            over(&mut p, l.mouth_open[i], open);
-            over(&mut p, l.eyes_closed[i], blink);
-            add(&mut p, l.glow[i], self.glow.min(2.0));
+            if let Some(m) = &l.mouth_half {
+                over(&mut p, m[i], half);
+            }
+            if let Some(m) = &l.mouth_open {
+                over(&mut p, m[i], open);
+            }
+            if let Some(m) = &l.eyes_closed {
+                over(&mut p, m[i], blink);
+            }
+            if let Some(g) = &l.glow {
+                add(&mut p, g[i], self.glow.min(2.0));
+            }
             let (x, y) = ((i % s) as f32, (i / s) as f32);
-            let d = ((x - ex).powi(2) + (y - ey).powi(2)).sqrt() / er;
-            if d < 1.0 {
-                let k = (1.0 - d) * eye_alpha;
-                for c in 0..3 {
-                    p[c] += tint[c] * k;
+            for &(ex, ey) in &l.eyes {
+                let d = ((x - ex).powi(2) + (y - ey).powi(2)).sqrt() / er;
+                if d < 1.0 {
+                    let k = (1.0 - d) * eye_alpha;
+                    for c in 0..3 {
+                        p[c] += tint[c] * k;
+                    }
                 }
             }
             let v = l.vignette[i] * thinking_dim;
@@ -492,6 +552,29 @@ mod tests {
         assert_eq!(position(Corner::BottomLeft, 1280, 800, 180), (16, 800 - 180 - 16));
         assert_eq!(Corner::parse("bottom-right"), Some(Corner::BottomRight));
         assert_eq!(Corner::from_u8(Corner::TopLeft as u8), Corner::TopLeft);
+    }
+
+    /// The bundled pack renders, and so does one with only `base` and custom colours.
+    #[test]
+    fn renders_packs_with_and_without_optional_layers() {
+        let lib = crate::avatars::Library::new(vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/public/avatars")]);
+        let full = lib.find(crate::avatars::DEFAULT_ID).unwrap();
+        let mut minimal = full.clone();
+        let m = &mut minimal.manifest;
+        (m.layers.mouth_half, m.layers.mouth_open, m.layers.eyes_closed, m.layers.glow) = (None, None, None, None);
+        m.eyes.clear();
+        m.tint.insert("speaking".into(), "#00ff00".into());
+        for pack in [full, minimal] {
+            let l = Layers::load(&pack, 48).unwrap();
+            let mut r = Renderer::new(48);
+            let mut out = vec![0u8; 48 * 48 * 4];
+            for i in 0..10 {
+                r.draw(&l, AvatarState::Speaking, 0.8, i as f32 * 0.1, 1.0, &mut out);
+            }
+            assert!(out.chunks_exact(4).any(|p| p[3] > 0), "something drawn");
+        }
+        assert_eq!(state_tint(AvatarState::Speaking, &[("speaking".to_string(), "#00ff00".to_string())].into()), [0.0, 1.0, 0.0]);
+        assert_eq!(state_tint(AvatarState::Idle, &Default::default()), [1.0, 0xb3 as f32 / 255.0, 0x47 as f32 / 255.0]);
     }
 
     #[test]

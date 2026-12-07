@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build the portrait avatar layers in ui/public/avatar from AI-generated stills.
+"""Build Dixie's avatar pack layers (ui/public/avatars/dixie) from AI-generated stills.
+
+The crop, alignment and ellipses below are tuned for Dixie's source images; for
+your own character copy this script and adjust them, or make the layers in any
+editor. The pack format is in docs/avatars.md; check a pack with tools/avatar/check.py.
 
 Inputs (one character, generated as edits of each other):
   talk.jpg   eyes open, mouth slightly open   <- defines the frame
@@ -15,7 +19,7 @@ Outputs (WebP):
   eyes-closed.webp   eyelids patch with soft alpha
   glow.webp          neon lines / eyes only (additive glow layer)
 
-Usage: python3 tools/avatar/build_assets.py <src-dir> [--search]
+Usage: python3 tools/avatar/build_assets.py <src-dir> [--search] [--out <pack-dir>]
 Needs Pillow and numpy.
 """
 
@@ -26,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-OUT = Path(__file__).resolve().parents[2] / "ui/public/avatar"
+OUT = Path(__file__).resolve().parents[2] / "ui/public/avatars/dixie"
 # Crop (in talk.jpg pixels): head and shoulders, square.
 CROP = (150, 250, 1250, 1350)
 SIZE = 640
@@ -108,6 +112,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     src = Path(sys.argv[1])
+    out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT
     talk = Image.open(src / "talk.jpg").convert("RGB")
     blink = Image.open(src / "blink.jpg").convert("RGB")
     wide = Image.open(src / "open.jpg").convert("RGB")
@@ -118,13 +123,13 @@ def main():
     aligned = affine(base, talk.size, *align)
     idle = Image.composite(aligned, talk, ellipse_mask(talk.size, *MOUTH_CLOSED))
 
-    OUT.mkdir(parents=True, exist_ok=True)
-    finish(idle).save(OUT / "base.webp", quality=82, method=6)
-    patch(talk, MOUTH_HALF).save(OUT / "mouth-half.webp", quality=82, method=6)
-    patch(wide, MOUTH_OPEN).save(OUT / "mouth-open.webp", quality=82, method=6)
-    patch(blink, EYES).save(OUT / "eyes-closed.webp", quality=82, method=6)
-    finish(glow_layer(idle)).save(OUT / "glow.webp", quality=82, method=6)
-    for f in sorted(OUT.glob("*.webp")):
+    out.mkdir(parents=True, exist_ok=True)
+    finish(idle).save(out / "base.webp", quality=82, method=6)
+    patch(talk, MOUTH_HALF).save(out / "mouth-half.webp", quality=82, method=6)
+    patch(wide, MOUTH_OPEN).save(out / "mouth-open.webp", quality=82, method=6)
+    patch(blink, EYES).save(out / "eyes-closed.webp", quality=82, method=6)
+    finish(glow_layer(idle)).save(out / "glow.webp", quality=82, method=6)
+    for f in sorted(out.glob("*.webp")):
         print(f"{f.name:18s} {f.stat().st_size // 1024} KB")
 
 

@@ -7,9 +7,12 @@ use anyhow::{Context, Result};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Path, State,
     },
-    http::{header::ORIGIN, HeaderMap, StatusCode},
+    http::{
+        header::{CACHE_CONTROL, CONTENT_TYPE, ORIGIN},
+        HeaderMap, StatusCode,
+    },
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -31,6 +34,9 @@ pub struct Hub {
     /// Hint (`…abcd`) of the Gemini key in use, None = no key.
     pub key: watch::Receiver<Option<String>>,
     pub voice: watch::Receiver<Option<String>>,
+    /// Selected avatar pack id.
+    pub avatar: watch::Receiver<Option<String>>,
+    pub avatars: crate::avatars::Library,
     pub model: String,
     /// Browser origins allowed to open /ws (see `origin_allowed`).
     pub allowed_origins: std::sync::Arc<Vec<String>>,
@@ -80,6 +86,7 @@ pub async fn serve(addr: SocketAddr, ui_dir: PathBuf, hub: Hub) -> Result<()> {
     let index = ServeFile::new(ui_dir.join("index.html"));
     let app = Router::new()
         .route("/ws", get(ws_handler))
+        .route("/avatars/{id}/{file}", get(avatar_file))
         .fallback_service(ServeDir::new(&ui_dir).not_found_service(index))
         .with_state(hub);
 
@@ -88,6 +95,24 @@ pub async fn serve(addr: SocketAddr, ui_dir: PathBuf, hub: Hub) -> Result<()> {
         .with_context(|| format!("cannot bind {addr}"))?;
     tracing::info!("UI: http://{addr}");
     axum::serve(listener, app).await.context("UI server crashed")
+}
+
+/// Files of avatar packs, built-in or from the user's folder. Only the manifest
+/// and the layers it declares are served (no path tricks into other files).
+async fn avatar_file(Path((id, file)): Path<(String, String)>, State(hub): State<Hub>) -> Response {
+    let Some(path) = hub.avatars.find(&id).and_then(|p| p.file(&file)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let kind = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("webp") => "image/webp",
+        Some("png") => "image/png",
+        _ => "application/json",
+    };
+    match tokio::fs::read(&path).await {
+        // no-cache: a pack edited in place shows up on the next load.
+        Ok(bytes) => ([(CONTENT_TYPE, kind), (CACHE_CONTROL, "no-cache")], bytes).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, headers: HeaderMap, State(hub): State<Hub>) -> Response {
@@ -141,9 +166,13 @@ async fn client(socket: WebSocket, hub: Hub) {
     let current = *hub.state.borrow();
     let hint = hub.key.borrow().clone();
     let key = UiEvent::ApiKey { set: hint.is_some(), hint, error: None };
+    let avatars = hub.avatars.clone();
+    let selected = hub.avatar.borrow().clone();
+    let avatar = tokio::task::spawn_blocking(move || avatars.event(selected.as_deref())).await.expect("avatar scan");
     if !send_event(&mut tx, &hello).await
         || !send_event(&mut tx, &UiEvent::State { state: current }).await
         || !send_event(&mut tx, &key).await
+        || !send_event(&mut tx, &avatar).await
     {
         return;
     }

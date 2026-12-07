@@ -1,4 +1,5 @@
 mod aec;
+mod avatars;
 mod apikey;
 mod audio;
 mod config;
@@ -66,8 +67,17 @@ async fn main() -> Result<()> {
     let (key_req_tx, key_req_rx) = mpsc::channel(4);
     let pairing = pairing::Pairing::new(cfg.pair_port, key_req_tx, events.clone());
     let game_rx = game::spawn_watcher();
+    let avatars = cfg.avatar_library();
+    let avatar = avatars.pick(&cfg.avatar);
+    match &avatar {
+        Some(p) if p.id != cfg.avatar => tracing::warn!("avatar `{}` not found, using `{}`", cfg.avatar, p.id),
+        Some(p) => tracing::info!("avatar: {}", p.id),
+        None => tracing::warn!("no avatar packs in {}/avatars: the overlay stays off", cfg.ui_dir.display()),
+    }
+    let (avatar_tx, avatar_rx) = watch::channel(avatar.as_ref().map(|p| p.id.clone()));
     let overlay = overlay::Control::new(cfg.overlay, cfg.overlay_corner);
-    overlay::spawn(overlay.clone(), cfg.ui_dir.join("avatar"), cfg.overlay_size, state_rx.clone(), events.subscribe());
+    overlay.set_avatar(avatar);
+    overlay::spawn(overlay.clone(), cfg.overlay_size, state_rx.clone(), events.subscribe());
     let ptt_selection = ptt_hid::PttSelection::new(cfg.ptt_button);
     ptt_hid::spawn(ptt_selection.clone(), cmd_tx.clone());
 
@@ -81,6 +91,8 @@ async fn main() -> Result<()> {
         language: language_rx,
         key: key_rx,
         voice: voice_rx,
+        avatar: avatar_rx,
+        avatars: avatars.clone(),
         allowed_origins: Arc::new(server::allowed_origins(cfg.listen_addr, &cfg.allowed_origins)),
         model: cfg.model.clone(),
     };
@@ -90,7 +102,18 @@ async fn main() -> Result<()> {
         audio,
         events,
         state_tx,
-        session::Controls { mode_tx, spoilers_tx, language_tx, voice_tx, key_tx, game_rx, ptt_selection, overlay },
+        session::Controls {
+            mode_tx,
+            spoilers_tx,
+            language_tx,
+            voice_tx,
+            key_tx,
+            game_rx,
+            ptt_selection,
+            overlay,
+            avatar_tx,
+            avatars,
+        },
         cmd_rx,
         mic_rx,
         session::KeySources { pairing, requests: key_req_rx },

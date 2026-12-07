@@ -44,7 +44,8 @@ The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is load
 - **Call her** (panel → how to call Dixie): by **button** (hold L4, or R4 / L5 / R5), by **voice** ("Dixie, …"), or **always listening**
 - **By voice:** a high beep means she's listening. Keep talking without her name; after 10 s of silence a low beep and she goes to sleep. Say "Dixie" to interrupt her while she's talking
 - **By button:** hold it, wait for the short beep, talk, release
-- **Panel:** status, the last lines of the conversation, screenshot preview, settings: voice (30 Gemini voices), answer language, spoilers, overlay corner, memory, key
+- **Panel:** status, the last lines of the conversation, screenshot preview, settings: voice (30 Gemini voices), avatar, answer language, spoilers, overlay corner, memory, key
+- **Avatars:** pick a portrait in the panel under *Avatar*. Community packs are welcome: make one and send a pull request, see [docs/avatars.md](docs/avatars.md)
 
 ## Privacy
 
@@ -82,6 +83,8 @@ Most of these are also in the panel; the panel's choice wins over `.env`.
 | `DIXIE_OVERLAY_CORNER` | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` |
 | `DIXIE_OVERLAY_SIZE` | `180` | Portrait size in pixels |
 | `DIXIE_OVERLAY_DISPLAY` | `:0` | gamescope's X display |
+| `DIXIE_AVATAR` | `dixie` | Avatar pack id (folder name under `ui/public/avatars/` or the local folder) |
+| `DIXIE_AVATAR_DIR` | `~/.config/dixie/avatars` | Local avatar packs, besides the built-in ones ([format](docs/avatars.md)) |
 | `DIXIE_STEAM_COUNTRY` | auto | Steam store country for search (`US`, `DE`, …): currency and availability. By default the one Steam picks by IP |
 | `DIXIE_SCREENSHOT_CMD` | auto | Custom screenshot command, `{out}` = PNG path |
 | `DIXIE_SCREENSHOT_DELIVERY` | `client_content` | How the picture reaches Gemini; `realtime` if the default misbehaves |
@@ -149,7 +152,10 @@ core/src/
   pairing.rs     key entry from a phone (QR, one-time page)
   server.rs      HTTP (UI files) + WebSocket, Origin check
   protocol.rs    JSON protocol core ↔ UI
+  avatars.rs     avatar packs: avatar.json, lookup, serving
 ui/              browser UI and the layered avatar (shared with the panel)
+ui/public/avatars/  avatar packs, one folder each (docs/avatars.md)
+tools/avatar/    build_assets.py (Dixie's layers), check.py (pack checker)
 decky/src/       Decky panel
 decky/main.py    plugin backend: starts and supervises the core
 deploy/deck/     Docker build (build.sh) and Dixie.zip packaging (package.sh)

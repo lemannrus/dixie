@@ -19,6 +19,34 @@ export type Language = "auto" | "ru" | "uk" | "en" | "de" | "es" | "fr" | "pl";
 
 export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
+/** An avatar pack as the core describes it (core/src/avatars.rs, docs/avatars.md). */
+export interface AvatarSpec {
+  id: string;
+  name: string;
+  author: string;
+  /** Path prefix of the layer files on the core's server, ends with "/". */
+  base_url: string;
+  layers: {
+    base: string;
+    mouth_half?: string;
+    mouth_open?: string;
+    eyes_closed?: string;
+    glow?: string;
+  };
+  /** Glowing eye centres in layer pixels (640×640). */
+  eyes: [number, number][];
+  max_open: number;
+  /** Per-state colour overrides ("#rrggbb"). */
+  tint: Partial<Record<AvatarState, string>>;
+}
+
+export interface AvatarEntry {
+  id: string;
+  name: string;
+  author: string;
+  url?: string;
+}
+
 export type UiEvent =
   | {
       type: "hello";
@@ -42,6 +70,7 @@ export type UiEvent =
   | { type: "screenshot"; data: string }
   | { type: "error"; message: string }
   | { type: "api_key"; set: boolean; hint: string | null; error: string | null }
+  | { type: "avatar"; current: AvatarSpec | null; list: AvatarEntry[] }
   | { type: "pairing"; url: string | null; qr_svg: string | null; error: string | null }
   | { type: "memory"; enabled: boolean; game: string | null; text: string | null; updated: number | null };
 
@@ -55,6 +84,7 @@ export type UiCommand =
   | { type: "set_language"; language: Language }
   | { type: "set_voice"; voice: string }
   | { type: "set_overlay"; enabled: boolean; corner: Corner }
+  | { type: "set_avatar"; id: string }
   | { type: "set_api_key"; key: string }
   | { type: "clear_api_key" }
   | {

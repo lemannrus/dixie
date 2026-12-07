@@ -99,6 +99,9 @@ function onEvent(ev: UiEvent): void {
     case "error":
       systemLine(`⚠ ${ev.message}`);
       break;
+    case "avatar":
+      avatar.setPack(ev.current);
+      break;
     case "api_key":
       if (ev.error) systemLine(`⚠ ${ev.error}`);
       if (!ev.set) {

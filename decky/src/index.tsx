@@ -13,8 +13,8 @@ import {
 import { callable, definePlugin } from "@decky/api";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Avatar } from "./shared/avatar";
-import type { AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
-import { DixieStore, GameStats, KeyStatus, MemoryStatus, PairingStatus, Snapshot } from "./store";
+import type { AvatarSpec, AvatarState, Corner, Language, Spoilers, TalkMode } from "./shared/protocol";
+import { CORE_HTTP, DixieStore, GameStats, KeyStatus, MemoryStatus, PairingStatus, Snapshot } from "./store";
 import { PTT_BUTTONS, PttButton } from "./buttons";
 import { Strings, UiLangSetting, resolveLang, strings } from "./i18n";
 
@@ -83,6 +83,13 @@ const settings = {
   set corner(v: Corner) {
     localStorage.setItem("dixie.corner", v);
   },
+  /** Avatar pack id; "" = the core's default. */
+  get avatar(): string {
+    return localStorage.getItem("dixie.avatar") ?? "";
+  },
+  set avatar(v: string) {
+    localStorage.setItem("dixie.avatar", v);
+  },
   get mode(): TalkMode {
     const m = localStorage.getItem("dixie.mode") as TalkMode | null;
     return m && MODES.includes(m) ? m : "ptt";
@@ -123,16 +130,14 @@ function useSnapshot(s: DixieStore): Snapshot {
 const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
 const AVATAR_PX = 96;
 
-/** Portrait layers are served by the core (ui/public/avatar). */
-const AVATAR_ASSETS = "http://127.0.0.1:7777/avatar/";
-
-function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
+function AvatarView({ s, state, pack }: { s: DixieStore; state: AvatarState; pack: AvatarSpec | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const avatarRef = useRef<Avatar | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    const avatar = new Avatar(canvasRef.current, AVATAR_ASSETS);
+    // Layers are served by the core (avatar packs, docs/avatars.md).
+    const avatar = new Avatar(canvasRef.current, CORE_HTTP);
     avatarRef.current = avatar;
     s.onLevel = (v) => avatar.setLevel(v);
     return () => {
@@ -143,6 +148,7 @@ function AvatarView({ s, state }: { s: DixieStore; state: AvatarState }) {
   }, [s]);
 
   useEffect(() => avatarRef.current?.setState(state), [state]);
+  useEffect(() => avatarRef.current?.setPack(pack), [pack]);
 
   return (
     <canvas
@@ -173,7 +179,7 @@ function Content({ s }: { s: DixieStore }) {
       <PanelSection>
         <PanelSectionRow>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <AvatarView s={s} state={snap.state} />
+            <AvatarView s={s} state={snap.state} pack={snap.avatar} />
             <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
               <div style={{ fontSize: "15px" }}>{statusText(T, snap, button)}</div>
               {snap.connected && hasKey && (
@@ -252,6 +258,24 @@ function Content({ s }: { s: DixieStore }) {
             onChange={(on) => applyOverlay(on, overlay.corner)}
           />
         </PanelSectionRow>
+        {snap.avatars.length > 0 && (
+          <PanelSectionRow>
+            <DropdownItem
+              label={T.avatar}
+              description={
+                snap.avatar && snap.avatar.author ? `${T.avatarBy(snap.avatar.author)}. ${T.avatarDesc}` : T.avatarDesc
+              }
+              rgOptions={snap.avatars.map((a) => ({ data: a.id, label: a.name }))}
+              selectedOption={snap.avatar?.id ?? null}
+              disabled={!snap.connected}
+              onChange={(o) => {
+                const id = o.data as string;
+                settings.avatar = id;
+                s.setAvatar(id);
+              }}
+            />
+          </PanelSectionRow>
+        )}
         {overlay.enabled && (
           <PanelSectionRow>
             <DropdownItem
@@ -653,6 +677,7 @@ export default definePlugin(() => {
   store = new DixieStore(settings.mode, settings.button, settings.spoilers, settings.language);
   store.overlay = { enabled: settings.overlay, corner: settings.corner };
   store.desiredVoice = settings.voice;
+  store.desiredAvatar = settings.avatar;
   store.uiLanguage = resolveLang(settings.uiLang);
   const s = store;
   s.send({ type: "log", message: "plugin loaded" });

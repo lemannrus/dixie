@@ -82,6 +82,10 @@ pub struct Config {
     pub overlay: bool,
     pub overlay_corner: crate::overlay::Corner,
     pub overlay_size: u32,
+    /// Avatar pack id (folder name), the panel's choice wins.
+    pub avatar: String,
+    /// Local avatar packs besides the built-in ones in `ui_dir/avatars`.
+    pub user_avatar_dir: PathBuf,
     pub screenshot_cmd: Option<String>,
     pub screenshot_max_width: u32,
     pub screenshot_delivery: ScreenshotDelivery,
@@ -119,6 +123,11 @@ fn flag(name: &str, default: bool) -> Result<bool> {
 }
 
 impl Config {
+    /// Built-in packs first, then the user's folder.
+    pub fn avatar_library(&self) -> crate::avatars::Library {
+        crate::avatars::Library::new(vec![self.ui_dir.join("avatars"), self.user_avatar_dir.clone()])
+    }
+
     pub fn from_env() -> Result<Self> {
         let key_file: PathBuf = var("DIXIE_KEY_FILE").map(Into::into).unwrap_or_else(crate::apikey::default_path);
         // A key entered in the panel wins over .env: it is the newer choice.
@@ -157,6 +166,9 @@ impl Config {
             memory: flag("DIXIE_MEMORY", true)?,
             memory_model: var("DIXIE_MEMORY_MODEL").unwrap_or_else(|| DEFAULT_MEMORY_MODEL.into()),
             memory_dir: crate::memory::default_dir(&key_file),
+            user_avatar_dir: var("DIXIE_AVATAR_DIR")
+                .map(Into::into)
+                .unwrap_or_else(|| key_file.parent().map(|p| p.join("avatars")).unwrap_or_else(|| "avatars".into())),
             cache_dir: key_file.parent().map(|p| p.join("cache")).unwrap_or_else(|| "cache".into()),
             key_file,
             pair_port: match var("DIXIE_PAIR_PORT") {
@@ -208,6 +220,7 @@ impl Config {
                 Some(s) => s.parse().context("DIXIE_OVERLAY_SIZE must be pixels, e.g. 180")?,
                 None => 180,
             },
+            avatar: var("DIXIE_AVATAR").unwrap_or_else(|| crate::avatars::DEFAULT_ID.into()),
             wake_idle: std::time::Duration::from_secs(match var("DIXIE_WAKE_IDLE_SECS") {
                 Some(s) => s.parse().context("DIXIE_WAKE_IDLE_SECS must be a whole number of seconds")?,
                 None => 10,
@@ -248,6 +261,8 @@ pub fn test_config() -> Config {
         overlay: true,
         overlay_corner: crate::overlay::Corner::TopRight,
         overlay_size: 180,
+        avatar: crate::avatars::DEFAULT_ID.into(),
+        user_avatar_dir: "avatars".into(),
         screenshot_cmd: None,
         screenshot_max_width: 1280,
         screenshot_delivery: ScreenshotDelivery::ClientContent,

@@ -48,6 +48,8 @@ pub enum UiEvent {
     ApiKey { set: bool, hint: Option<String>, error: Option<String> },
     /// Notes Dixie keeps about the current game (or general talk when `game` is null).
     Memory { enabled: bool, game: Option<String>, text: Option<String>, updated: Option<u64> },
+    /// Selected avatar pack (None = no valid pack installed) and the packs to pick from.
+    Avatar { current: Option<crate::avatars::Spec>, list: Vec<crate::avatars::Entry> },
     /// Phone pairing: `url` + QR (SVG) while open, all None once closed.
     Pairing { url: Option<String>, qr_svg: Option<String>, error: Option<String> },
 }
@@ -70,6 +72,8 @@ pub enum UiCommand {
     SetVoice { voice: String },
     /// In-game overlay: on/off and corner ("top-left" | "top-right" | "bottom-left" | "bottom-right").
     SetOverlay { enabled: bool, corner: String },
+    /// Avatar pack id (folder name). Answer: `avatar` event.
+    SetAvatar { id: String },
     /// Checks the key against Gemini, then saves and uses it. Answer: `api_key` event.
     SetApiKey { key: String },
     /// Forgets the saved key; Dixie goes offline until a new one arrives.
