@@ -1,147 +1,97 @@
-# Дикси
+# Dixie
 
-Голосовой ИИ-компаньон для игр (Steam Deck и не только) на Gemini Live API.
+**English** · [Русский](README.ru.md)
 
-```
-┌──────────── dixie (Rust) ────────────┐        ┌──── UI (TypeScript) ────┐
-│ mic ─► 16 kHz PCM ─┐                 │        │ SVG-аватар (рот по       │
-│                    ▼                 │  ws    │ громкости), транскрипт,  │
-│        Gemini Live WebSocket ◄──────►│◄──────►│ push-to-talk, текст, 📸  │
-│                    │  toolCall       │ /ws    └──────────────────────────┘
-│ speakers ◄─ 24 kHz ┘  take_screenshot│        браузер / позже Tauri / Decky
-│ screenshot (screencapture/spectacle) │
-└──────────────────────────────────────┘
-```
+A voice AI companion for games on the Steam Deck, built on the Google Gemini Live API.
+Hold a back button or say "Dixie", ask out loud, and she answers out loud, while you keep playing.
 
-- **Голос:** Gemini Live, нативный звук в обе стороны, отдельных STT/TTS нет.
-- **Скриншот голосом:** у модели есть инструмент `take_screenshot`. Скажи «Дикси, я застрял, посмотри куда идти»: Gemini сам вызовет инструмент, ядро снимет экран и отправит картинку в ту же сессию.
-- **Поиск Google:** включён, чтобы Дикси могла найти прохождение.
-- **Длинные сессии:** sliding window compression плюс session resumption, переподключение по `goAway`.
+<p>
+  <img src="docs/screenshots/panel-status.png" width="32%" alt="Panel: status, current game, playtime and achievements">
+  <img src="docs/screenshots/panel-settings.png" width="32%" alt="Panel: overlay, answer language, voice, spoilers">
+  <img src="docs/screenshots/panel-memory-key.png" width="32%" alt="Panel: memory and Gemini key">
+</p>
 
-## Запуск (macOS / Linux)
+- **Talks, not types.** Native speech both ways through Gemini Live, no separate speech-to-text or text-to-speech.
+- **Sees your screen.** "Dixie, I'm stuck, where do I go?" She takes a screenshot herself and looks.
+- **Knows your game.** The running game, your playtime and achievements (unlocked, locked and how rare they are). Hidden achievements you haven't unlocked are never sent, so no spoilers.
+- **Searches for you.** Google Search for walkthroughs, Steam store search with prices, discounts and Deck compatibility, "find games like Silent Hill that run on the Deck".
+- **Launches games.** "Dixie, launch Hades."
+- **Remembers.** After a conversation she writes a short note per game (where you are, what you're stuck on) and picks it up next time. Stored locally; can be turned off or wiped in the panel.
+- **Stays out of the way.** A small portrait in the corner while she's active, hidden after a few seconds of silence. Spoiler-free hints by default.
 
-```bash
-cp .env.example .env        # вписать GEMINI_API_KEY (или ввести ключ в панели Decky)
-./deploy/fetch-wake-model.sh   # модель для «Дикси» голосом (28 МБ), можно пропустить
-(cd ui && npm install && npm run build)
-cargo run --release
-```
+## Requirements
 
-Открыть http://127.0.0.1:7777.
+- Steam Deck (or another SteamOS / Linux PC with gamescope) with [Decky Loader](https://decky.xyz)
+- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Usage is billed by Google under your key's plan; see [Gemini API pricing](https://ai.google.dev/pricing)
+- Wi-Fi
 
-Разработка UI с hot reload: `cd ui && npm run dev` (проксирует `/ws` на ядро), открыть http://localhost:5173.
+**Language note:** the panel is in Russian for now, and the "Dixie" wake word uses a Russian speech model. Dixie answers in your language (or a fixed one picked in the panel); push-to-talk works the same in any language.
 
-macOS: терминалу нужны права на **Микрофон** и **Запись экрана** (System Settings → Privacy & Security). Иначе будет тишина и скриншот одних обоев.
+## Install
 
-## Настройки (.env)
+Dixie is not in the Decky plugin store, which doesn't accept LLM-based plugins. Install it by URL:
 
-Ключ Gemini берётся из `~/.config/dixie/gemini_key` (туда его пишет панель Decky), если там пусто, то из `GEMINI_API_KEY`.
+1. Decky → ⚙ Settings → turn on **Developer mode**
+2. **Developer** → **Install Plugin from URL**:
+   ```
+   https://github.com/lemannrus/dixie/releases/latest/download/Dixie.zip
+   ```
+3. Open Dixie in the Quick Access menu (`…` → Decky → Dixie)
+4. Enter your Gemini key: **📱 Enter from phone** shows a QR code. Scan it with a phone on the same Wi-Fi, paste the key on the page that opens and send it to the Deck. Or paste it into the field in the panel directly
 
-| Переменная | По умолчанию | Что делает |
-|---|---|---|
-| `GEMINI_API_KEY` | пусто | Ключ из [Google AI Studio](https://aistudio.google.com/apikey). Без ключа ядро запускается и ждёт его из панели |
-| `DIXIE_KEY_FILE` | `~/.config/dixie/gemini_key` | Куда панель сохраняет ключ (права 0600) |
-| `DIXIE_ALLOWED_ORIGINS` | пусто | Через запятую: дополнительные сайты, которым можно подключаться к ядру. Разрешены всегда: плагин Decky (`https://steamloopback.host`), страница ядра и `npm run dev`. Остальные страницы в браузере получают отказ, чтобы чужой сайт не мог читать скриншоты и транскрипт |
-| `DIXIE_MEMORY` | `true` | Память: после паузы в 90 с разговор сворачивается в заметку по игре (`~/.config/dixie/memory/<appid>.json`), заметка попадает в следующую сессию. Меняется в панели Decky |
-| `DIXIE_MEMORY_MODEL` | `gemini-flash-latest` | Текстовая модель Gemini, которая пишет заметки |
-| `DIXIE_PAIR_PORT` | `7778` | Порт страницы ввода ключа с телефона (слушает сеть только пока открыт QR) |
-| `DIXIE_MODEL` | `gemini-4-live` | Модель. Если нет звука: `gemini-3.8-live`, `gemini-2.5-flash-native-audio-preview-12-2025` |
-| `DIXIE_MODE` | `auto` | `auto`: Gemini сам слышит фразы. `ptt`: держать кнопку или пробел. `wake`: звать голосом «Дикси» |
-| `DIXIE_WAKE_IDLE_SECS` | `10` | Режим `wake`: сколько секунд тишины, прежде чем Дикси заснёт |
-| `DIXIE_WAKE_THRESHOLD` | `0.25` | Режим `wake`: порог срабатывания. Меньше = чувствительнее и больше ложных |
-| `DIXIE_SPOILERS` | `hints` | `hints`: сначала намёк, решение по просьбе. `direct`: сразу решение. Меняется в панели Decky |
-| `DIXIE_HALF_DUPLEX` | `true` | Не отправляет микрофон в Gemini, пока Дикси говорит; перебить можно словом «Дикси». `false`: перебивает любая фраза (с наушниками или с эхоподавлением) |
-| `DIXIE_AEC` | `true` | Эхоподавление PipeWire в режимах `wake`/`auto` (Linux) |
-| `DIXIE_LANGUAGE` | `auto` | Язык ответов: `auto` (как говорит пользователь), `ru`, `uk`, `en`, `de`, `es`, `fr`, `pl`. Меняется в панели Decky |
-| `DIXIE_VOICE` | пусто | Голос (`Kore`, `Puck`, `Zephyr`, … 30 штук). Меняется в панели Decky: после смены Дикси скажет фразу новым голосом |
-| `DIXIE_OVERLAY` | `true` | Портрет в углу поверх игры, пока Дикси активна. Меняется в панели Decky |
-| `DIXIE_OVERLAY_CORNER` | `top-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right`. Меняется в панели Decky |
-| `DIXIE_OVERLAY_SIZE` | `180` | Размер портрета в пикселях |
-| `DIXIE_OVERLAY_DISPLAY` | `:0` | X-дисплей gamescope |
-| `DIXIE_STEAM_COUNTRY` | авто | Страна магазина Steam для поиска (`UA`, `PL`, …): валюта и доступность. По умолчанию та, что определяет сам Steam по IP |
-| `DIXIE_SCREENSHOT_CMD` | авто | Своя команда, `{out}` = путь PNG |
-| `DIXIE_SCREENSHOT_DELIVERY` | `client_content` | Как картинка попадает в Gemini; `realtime`, если первый способ глючит |
+The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is loaded, in both Gaming and Desktop Mode, and restarts it if it crashes.
 
-## Steam Deck
+## Use
 
-### Сборка (на Mac/Linux с Docker)
+- **Call her** (panel → how to call Dixie): by **button** (hold L4, or R4 / L5 / R5), by **voice** ("Dixie, …"), or **always listening**
+- **By voice:** a high beep means she's listening. Keep talking without her name; after 10 s of silence a low beep and she goes to sleep. Say "Dixie" to interrupt her while she's talking
+- **By button:** hold it, wait for the short beep, talk, release
+- **Panel:** status, the last lines of the conversation, screenshot preview, settings: voice (30 Gemini voices), answer language, spoilers, overlay corner, memory, key
+
+## Privacy
+
+- While Dixie listens, your microphone audio goes to Google's Gemini API under your key. In voice mode the wake word is detected **on the Deck, offline**; nothing leaves the Deck until she hears "Dixie". In "always listening" mode the microphone streams continuously
+- Screenshots are taken only when she decides she needs to look (or you press the button), and go to the same Gemini session
+- The key is stored in `~/.config/dixie/gemini_key` (permissions 0600) and only shown back as `…abcd`
+- Game notes are in `~/.config/dixie/memory/`, Steam store data is cached in `~/.config/dixie/cache/`
+- The core listens on `127.0.0.1:7777` and only accepts the Decky panel and its own page. The phone page (port `7778`) opens on your network only while the QR code is shown, with a one-time random link, and closes after 10 minutes. The key travels over your home Wi-Fi unencrypted, so on public Wi-Fi type it on the Deck instead
+
+## Files and settings
+
+- Core log: `~/homebrew/logs/Dixie/dixie.log`. If the core doesn't start, the panel shows why, the last log lines and a restart button
+- Advanced settings: `DIXIE_*` variables (listed in [README.ru.md](README.ru.md#настройки-env)) go into `~/homebrew/settings/Dixie/.env`; restart the core from the panel afterwards
+- Uninstalling the plugin keeps `~/.config/dixie/` (key, notes, cache)
+
+## Build from source
+
+Needs Docker (the core is built for x86_64 SteamOS in a Debian container), Node.js 22 and pnpm.
 
 ```bash
 ./deploy/deck/build.sh      # -> dist/Dixie.zip
 ```
 
-В архиве плагин Decky целиком: панель, Python-бэкенд и ядро (`bin/dixie`, модель слова «Дикси», веб-интерфейс). Ядро запускает сам Decky, отдельный сервис не нужен.
+Copy it to the Deck and use **Developer** → **Install Plugin from ZIP**. Tagging `vX.Y.Z` (matching `decky/package.json`) builds the zip in GitHub Actions and attaches it to a release.
 
-### Установка на Deck
+The core also runs on macOS / desktop Linux with a browser UI:
 
-1. Нужен [Decky Loader](https://decky.xyz)
-2. Скопировать `Dixie.zip` на Deck (флешка, `scp dist/Dixie.zip deck@<IP>:~` или скачать в браузере)
-3. Decky → ⚙ → «Режим разработчика» включить, затем «Разработчик» → «Установить плагин из ZIP» → выбрать `Dixie.zip`
-4. Открыть панель Дикси и ввести ключ Gemini (см. ниже)
-
-Ядро работает, пока загружен Decky (Gaming и Desktop Mode), и перезапускается, если упало. Если ядро не стартовало, панель показывает причину, последние строки лога и кнопку «Перезапустить ядро».
-
-- **Лог ядра:** `~/homebrew/logs/Dixie/dixie.log`
-- **Свои настройки `DIXIE_*`** (таблица выше): файл `~/homebrew/settings/Dixie/.env`, затем перезапустить ядро из панели
-- **Ключ, память и кэш:** `~/.config/dixie/`, при удалении или переустановке плагина остаются
-- **Обновление со старой установки** (`~/dixie` + systemd-сервис): `systemctl --user disable --now dixie`, иначе порт 7777 занят и панель об этом скажет. Ключ из `~/dixie/.env` введи заново в панели. Папку `~/dixie` потом можно удалить
-
-### В игре (Gaming Mode)
-
-- **Ключ Gemini** (один раз): панель → «📱 Ввести с телефона» покажет QR-код. Отсканируй его телефоном (в той же Wi-Fi сети), на открывшейся странице создай ключ в Google AI Studio, вставь и нажми «Отправить на Deck». Дикси проверит ключ у Google и запомнит. Можно и без телефона: «Получить ключ: aistudio.google.com» в браузере Steam, затем поле «Вставь ключ». Сменить или забыть ключ можно внизу панели
-  - Страница для телефона открывается на порту `7778` (`DIXIE_PAIR_PORT`) только на время ввода: одноразовая ссылка со случайным токеном, закрывается после принятого ключа или через 10 минут. Ключ идёт по домашней сети без шифрования, в публичном Wi-Fi лучше вводить его на самом Deck
-- **Как звать** (панель → «Как звать Дикси»): «Кнопкой», «Голосом: «Дикси»» или «Слушает всегда»
-- **Голосом:** скажи «Дикси, …». Высокий «пик» означает, что она слушает. Дальше говори без «Дикси», пока не замолчишь на 10 с: тогда низкий «пик», и она заснула. Пока Дикси говорит, перебить её можно словом «Дикси»: замолчит и выслушает
-- **Кнопкой:** держи **L4**, дождись короткого «пик» (микрофон пишет) и говори; кнопку можно сменить в панели: R4/L5/R5. Пока кнопка зажата, Дикси молчит. После отпускания микрофон пишет ещё 0,3 с, чтобы не обрезать конец фразы
-- **Панель:** `…` → Decky → **Дикси**: аватар (киберпанк-портрет: губы под голос, моргание, неон, глитч когда думает, сканер когда смотрит), статус, последние реплики, превью скриншота, переключатель «Говорить по кнопке»
-- **Игра:** Дикси сама видит, во что ты играешь (Steam appid → название), и ищет прохождение по ней. В панели под статусом: «🎮 SOMA»
-- **Окно поверх игры:** пока Дикси слушает, думает, смотрит или говорит, её портрет в углу экрана. Через 4 с тишины исчезает. В панели: «Окно поверх игры» и «Угол»
-- **Язык:** «Язык ответов» в панели. «Как я говорю» = отвечает на языке вопроса. Слово «Дикси» для вызова то же на любом языке
-- **Спойлеры:** переключатель «Без спойлеров» в панели. Включён: сначала намёк. Выключен: сразу решение
-- **Запуск игр:** «Дикси, запусти Hades». Ищет среди установленных (включая SD-карту) и запускает через Steam. Если игры нет, предложит поискать в магазине
-- **Магазин:** «Дикси, сколько стоит Hades II?» ищет в Steam: цена, скидка, установлена ли, статус на Steam Deck. «Открой страницу» откроет её в магазине. Покупать Дикси не умеет
-- **Похожие игры:** «Дикси, найди игры похожие на Silent Hill для стимдека» подбирает теги Steam и открывает поиск магазина по ним с фильтром Deck Verified, вслух называет пару игр. Без «для стимдека» открывает страницу Steam «Похожие на»
-- **Скриншот:** «Дикси, посмотри куда идти» — кадр снимается через `gamescopectl screenshot`
-- **Логи:** `~/homebrew/logs/Dixie/dixie.log`
-
-### Как это устроено на Deck
-
-- **Push-to-talk** читает ядро напрямую из контроллера (`/dev/hidraw*`, Valve 28de:1205; L4/R4/L5/R5 = биты 41/42/15/16). Steam отдаёт события контроллера своему UI только когда тот в фокусе, поэтому через плагин кнопку в игре не поймать
-- **Микрофон** открывается только на время нажатия. На Linux звук идёт через `pw-record` с источника по умолчанию (с шумодавом Valve) и буфером 100 мс: так PipeWire берёт около +10% CPU одного ядра и только пока кнопка зажата. Захват через ALSA/cpal с маленьким буфером давал +40–60%. `DIXIE_MIC_TARGET=<node.name>` задаёт другую ноду, `DIXIE_MIC_BACKEND=alsa` возвращает cpal. Сырой `alsa_input…Internal_Mic__source` не используется по умолчанию: после перезагрузки он может отдавать тишину
-- **Wake word:** локально, офлайн, без обучения: sherpa-onnx keyword spotting на русской потоковой модели `streaming-zipformer-small-ru-vosk-int8` (28 МБ, `models/kws-ru`, качает `deploy/fetch-wake-model.sh`). Слово задано BPE-токенами модели (`▁д и к си`). Детектор срабатывает через 0,2–0,5 с после слова, поэтому ядро отправляет в Gemini только последние 0,5 с до срабатывания: начало фразы «Дикси, где я?», сказанной слитно, не теряется, а само имя Gemini не слышит. Так на паузу после «Дикси» она не отвечает приветствием поверх твоего вопроса (на обрывок имени ответит только «Да?»). Конец фразы определяет VAD Gemini с паузой 1 с. Цена: микрофон открыт всегда, детектор 5–9% одного ядра плюс около 10% у PipeWire. Проверка детектора: `pw-record --rate 16000 --channels 1 --format s16 - | ./dixie --wake-test`
-- **Эхоподавление:** в режимах «Голосом» и «Слушает всегда» ядро запускает свой `pipewire -c` с `module-echo-cancel` (WebRTC, `monitor.mode`): эталон эха = всё, что идёт в динамик, включая звук игры. Микрофон берётся с узла `dixie.aec.source`. Её голос в микрофоне тише на ~17 дБ, цена около 3% одного ядра. Ничего не ставится в систему: узлы исчезают вместе с ядром. Если модуля нет, ядро работает как раньше
-- **Контекст игры:** раз в 5 с ядро ищет процесс `reaper SteamLaunch AppId=<id>`, название берёт из `steamapps/appmanifest_<id>.acf` (все библиотеки из `libraryfolders.vdf`, включая SD-карту), без сети. Игра, уровень спойлеров и язык идут в системный промпт (у native-audio моделей `languageCode` не работает). При их смене, когда никто не говорит, открывается новая сессия: прежний разговор забывается
-- **Steam:** запуск и страница магазина идут через `steam steam://rungameid/<id>` и `steam://openurl/https://store.steampowered.com/app/<id>/` (`steam://store/<id>` в Gaming Mode открывает пустую страницу): команда передаёт URL уже запущенному клиенту. Установленные игры берутся из `appmanifest_*.acf` (Proton и рантаймы отсеиваются). Статус Deck: `saleaction/ajaxgetdeckappcompatibilityreport` (`resolved_category` 3/2/1). Теги: `tagdata/populartags/english` (имя → id, грузится раз за запуск), поиск открывается как `store.steampowered.com/search/?tags=…&deck_compatibility=3`, похожие как `recommended/morelikethis/<id>/`. Поиск через `store.steampowered.com/api/storesearch` без ключа; без `cc` он пуст, поэтому страна берётся из `DIXIE_STEAM_COUNTRY` или куки `steamCountry`, которую ставит Steam
-- **Оверлей:** ядро само открывает X11-окно на gamescope (`:0`, 32 бита, свойства `GAMESCOPE_EXTERNAL_OVERLAY` и `GAMESCOPE_NO_FOCUS`, как у mangoapp) и рисует портрет на CPU, 30 к/с, только пока он виден. Ввод в игру не перехватывает. gamescope держит последний кадр и после скрытия окна, поэтому перед скрытием рисуется пустой кадр. Вне gamescope оверлей выключен
-- **Плагин** только показывает UI и выбирает кнопку, всё остальное в ядре по `ws://127.0.0.1:7777/ws`
-- **Обновить плагин без sudo:** скопировать `dist/index.js` в `~/homebrew/plugins/Dixie/dist/` и перезагрузить плагин в Decky
-- **Desktop Mode:** скриншот через `spectacle`, UI также в браузере на http://127.0.0.1:7777
-
-## Структура
-
-```
-core/src/
-  main.rs        запуск, каналы
-  session.rs     оркестратор: mic → Gemini → speakers, tool calls, состояния аватара, реконнект
-  gemini.rs      протокол Live API (setup, realtimeInput, toolResponse, парсинг)
-  aec.rs         эхоподавление (PipeWire module-echo-cancel)
-  audio.rs       захват (cpal / pw-record) и воспроизведение по требованию, пик PTT, громкость для рта
-  resample.rs    ресемплинг 48k→16k / 24k→48k
-  screenshot.rs  захват экрана → JPEG ≤1280px (gamescope / spectacle / screencapture)
-  wake.rs        wake word «Дикси» (sherpa-onnx, офлайн)
-  overlay.rs     портрет поверх игры (окно gamescope external overlay)
-  game.rs        какая игра запущена (Steam appid → название), уровень спойлеров
-  steam.rs       запуск игр, поиск в магазине Steam, страница игры (инструменты Gemini)
-  language.rs    язык ответов
-  ptt_hid.rs     push-to-talk с задних кнопок Deck через hidraw
-  server.rs      HTTP (статика UI) + WebSocket событий
-  protocol.rs    JSON-протокол ядро ↔ UI
-ui/src/          аватар (canvas, слоёный портрет), WebSocket-клиент, интерфейс
-ui/public/avatar слои портрета (собирает tools/avatar/build_assets.py)
-decky/src/       плагин Decky: панель Quick Access, выбор кнопки PTT
-deploy/deck/     сборка в Docker, сервис systemd, установка плагина
+```bash
+cp .env.example .env              # GEMINI_API_KEY=...
+./deploy/fetch-wake-model.sh      # optional, for the wake word
+(cd ui && npm install && npm run build)
+cargo run --release               # then open http://127.0.0.1:7777
 ```
 
-## Roadmap
+## How it works
 
-Пока пусто.
+```
+Decky panel (React) ──ws://127.0.0.1:7777──► core (Rust) ◄──WebSocket──► Gemini Live
+decky/main.py starts the core               mic, speakers, wake word, screenshots,
+                                            back buttons (hidraw), overlay (gamescope),
+                                            Steam game info, memory
+```
+
+The core does all the work: audio in and out (PipeWire, with echo cancellation), offline wake word (sherpa-onnx), push-to-talk straight from the controller's back buttons, the overlay window, and the Gemini tool calls (screenshot, Steam search and launch, achievements). The panel shows state and settings. Details in [README.ru.md](README.ru.md#как-это-устроено-на-deck).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party components: [THIRD_PARTY.md](THIRD_PARTY.md).

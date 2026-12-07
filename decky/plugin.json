@@ -4,8 +4,13 @@
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["assistant", "voice", "ai"],
-    "description": "Голосовой ИИ-компаньон Дикси: аватар в Quick Access и push-to-talk на задних кнопках.",
+    "tags": [
+      "assistant",
+      "voice",
+      "ai",
+      "gemini"
+    ],
+    "description": "Dixie, a voice AI companion for games (Google Gemini Live): talk to her by wake word or a back button; she sees your screen, knows your game and achievements, and searches walkthroughs.",
     "image": "https://opengraph.githubassets.com/1/lemannrus/dixie"
   }
 }

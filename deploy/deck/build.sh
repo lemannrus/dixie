@@ -23,12 +23,4 @@ echo "==> Wake word model"
 ./deploy/fetch-wake-model.sh
 
 echo "==> Plugin zip"
-STAGE="$ROOT/dist/Dixie"
-rm -rf "$STAGE" "$ROOT/dist/Dixie.zip" && mkdir -p "$STAGE/bin/models"
-cp -R decky/dist decky/main.py decky/plugin.json decky/package.json decky/LICENSE "$STAGE/"
-rm -f "$STAGE/dist/index.js.map"
-cp target/deck/release/dixie "$STAGE/bin/"
-cp -R ui/dist "$STAGE/bin/ui"
-cp -R models/kws-ru "$STAGE/bin/models/"
-(cd "$ROOT/dist" && zip -qr -X Dixie.zip Dixie)
-ls -lh "$ROOT/dist/Dixie.zip"
+./deploy/deck/package.sh target/deck/release/dixie
