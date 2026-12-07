@@ -55,7 +55,8 @@ ui/public/avatars/<id>/
   },
   "eyes": [[404, 212]],
   "max_open": 0.35,
-  "tint": { "idle": "#7ad7ff" }
+  "tint": { "idle": "#7ad7ff" },
+  "personality": "Quick-witted neon fox — playful, energetic, and always rooting for you."
 }
 ```
 
