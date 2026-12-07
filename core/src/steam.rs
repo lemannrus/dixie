@@ -14,9 +14,20 @@ use std::time::Duration;
 pub const LAUNCH_TOOL: &str = "launch_game";
 pub const SEARCH_TOOL: &str = "search_steam_store";
 pub const STORE_PAGE_TOOL: &str = "open_store_page";
+pub const STORE_SEARCH_PAGE_TOOL: &str = "open_store_search";
+pub const SIMILAR_TOOL: &str = "open_similar_games";
 
 const STORE_FRONT: &str = "https://store.steampowered.com/";
 const STORE_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
+/// Store search page (what the user sees), filters as query params.
+const STORE_SEARCH_PAGE: &str = "https://store.steampowered.com/search/";
+/// All user tags with ids (`[{"tagid":1721,"name":"Psychological Horror"}, ...]`).
+const TAGS_URL: &str = "https://store.steampowered.com/tagdata/populartags/english";
+/// Steam Deck review per app: `resolved_category` 3 verified, 2 playable, 1 unsupported.
+const DECK_REPORT: &str = "https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport";
+/// `deck_compatibility` value of the store search filter "Verified".
+const DECK_VERIFIED: u8 = 3;
+const MAX_TAGS: usize = 5;
 /// Store country override (ISO 3166 alpha-2, e.g. "UA"); sets currency and
 /// availability. Without it, the country Steam itself detects is used.
 const COUNTRY_ENV: &str = "DIXIE_STEAM_COUNTRY";
@@ -33,7 +44,7 @@ pub struct App {
 }
 
 pub fn is_tool(name: &str) -> bool {
-    matches!(name, LAUNCH_TOOL | SEARCH_TOOL | STORE_PAGE_TOOL)
+    matches!(name, LAUNCH_TOOL | SEARCH_TOOL | STORE_PAGE_TOOL | STORE_SEARCH_PAGE_TOOL | SIMILAR_TOOL)
 }
 
 pub fn declarations() -> Vec<Value> {
@@ -54,9 +65,10 @@ pub fn declarations() -> Vec<Value> {
         }),
         json!({
             "name": SEARCH_TOOL,
-            "description": "Ищет игры в магазине Steam: название, appid, цена, скидка, установлена ли. \
-Вызывай, когда пользователь спрашивает про игру в магазине, её цену, или когда запуск не нашёл игру. \
-Названия ищи латиницей, как в Steam.",
+            "description": "Ищет игры в магазине Steam по названию: appid, цена, скидка, установлена ли, \
+статус на Steam Deck (steam_deck: verified / playable / unsupported / unknown). Вызывай, когда пользователь \
+спрашивает про игру в магазине, её цену, работает ли она на Deck, или когда запуск не нашёл игру. \
+Когда советуешь игры, проверь их здесь и называй только найденные. Названия ищи латиницей, как в Steam.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -77,6 +89,40 @@ pub fn declarations() -> Vec<Value> {
                 "required": ["appid"]
             }
         }),
+        json!({
+            "name": STORE_SEARCH_PAGE_TOOL,
+            "description": "Открывает на экране поиск магазина Steam по тегам и/или словам, с фильтром Steam Deck. \
+Вызывай, когда пользователь просит найти или показать игры по жанру, настроению или «похожие на» какую-то игру: \
+подбери 2–4 тега Steam, которые лучше всего описывают такие игры. Если пользователь упомянул Steam Deck \
+(«для стимдека», «чтобы шло на деке»), ставь deck_verified = true. Если какие-то теги не найдутся, \
+в ответе придут похожие настоящие теги.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "tags": {
+                        "type": "ARRAY",
+                        "items": { "type": "STRING" },
+                        "description": "Английские названия тегов Steam: «Psychological Horror», «Survival Horror», \
+«Atmospheric», «Roguelike», «Metroidvania», «Story Rich» и т. п."
+                    },
+                    "term": { "type": "STRING", "description": "Слова для поиска по названию, обычно не нужны." },
+                    "deck_verified": { "type": "BOOLEAN", "description": "Только игры со статусом Steam Deck Verified." }
+                }
+            }
+        }),
+        json!({
+            "name": SIMILAR_TOOL,
+            "description": "Открывает на экране страницу Steam «Похожие на» для игры: рекомендации самого Steam. \
+Вызывай, когда пользователь просит игры, похожие на конкретную игру, и не говорит про Steam Deck \
+(для Deck используй open_store_search с тегами и deck_verified). appid возьми из search_steam_store.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "appid": { "type": "INTEGER", "description": "Steam appid игры-образца." }
+                },
+                "required": ["appid"]
+            }
+        }),
     ]
 }
 
@@ -87,6 +133,8 @@ pub fn call(name: &str, args: &Value) -> Value {
         LAUNCH_TOOL => launch(args),
         SEARCH_TOOL => search(args),
         STORE_PAGE_TOOL => store_page(args),
+        STORE_SEARCH_PAGE_TOOL => store_search_page(args),
+        SIMILAR_TOOL => similar_page(args),
         _ => Err(anyhow::anyhow!("unknown tool {name}")),
     };
     result.unwrap_or_else(|e| {
@@ -150,11 +198,181 @@ fn search(args: &Value) -> Result<Value> {
         .into_string()
         .context("не удалось прочитать ответ магазина")?;
     let installed = installed_games();
-    let items = parse_store_search(&body, query, &installed)?;
+    let mut items = parse_store_search(&body, query, &installed)?;
     if items.is_empty() {
         return Ok(json!({ "result": "nothing_found", "query": query }));
     }
+    // One request per game: run them side by side.
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .iter()
+            .map(|it| {
+                let appid = it["appid"].as_u64().and_then(|n| u32::try_from(n).ok());
+                scope.spawn(move || appid.and_then(deck_status))
+            })
+            .collect();
+        for (it, h) in items.iter_mut().zip(handles) {
+            it["steam_deck"] = h.join().ok().flatten().unwrap_or("unknown").into();
+        }
+    });
     Ok(json!({ "result": "ok", "items": items }))
+}
+
+/// Steam Deck review of an app; None if the store didn't answer.
+fn deck_status(appid: u32) -> Option<&'static str> {
+    let body = ureq::get(DECK_REPORT)
+        .timeout(HTTP_TIMEOUT)
+        .query("nAppID", &appid.to_string())
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    parse_deck_report(&body)
+}
+
+fn parse_deck_report(body: &str) -> Option<&'static str> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    Some(match v.pointer("/results/resolved_category")?.as_u64()? {
+        3 => "verified",
+        2 => "playable",
+        1 => "unsupported",
+        _ => "unknown",
+    })
+}
+
+fn store_search_page(args: &Value) -> Result<Value> {
+    let wanted: Vec<String> = args
+        .get("tags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let term = arg_str(args, "term");
+    let deck = args.get("deck_verified").and_then(Value::as_bool).unwrap_or(false);
+    let matched = if wanted.is_empty() { TagMatch::default() } else { match_tags(&store_tags()?, &wanted) };
+    if matched.found.is_empty() && term.is_none() {
+        return Ok(json!({
+            "result": "no_known_tags",
+            "unknown": matched.unknown,
+            "note": "Таких тегов в Steam нет. Выбери из suggestions и вызови снова.",
+            "suggestions": matched.suggestions,
+        }));
+    }
+    let ids: Vec<u32> = matched.found.iter().map(|(id, _)| *id).collect();
+    open_steam_url(&format!("steam://openurl/{}", search_page_url(&ids, term, deck)))?;
+    let mut out = json!({
+        "result": "opened",
+        "tags": matched.found.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
+        "deck_verified": deck,
+    });
+    if !matched.unknown.is_empty() {
+        out["unknown_tags"] = json!(matched.unknown);
+        out["suggestions"] = json!(matched.suggestions);
+    }
+    Ok(out)
+}
+
+fn similar_page(args: &Value) -> Result<Value> {
+    let Some(appid) = arg_appid(args) else { bail!("нужен appid") };
+    open_steam_url(&format!("steam://openurl/https://store.steampowered.com/recommended/morelikethis/{appid}/"))?;
+    Ok(json!({ "result": "opened", "appid": appid }))
+}
+
+fn search_page_url(tag_ids: &[u32], term: Option<&str>, deck: bool) -> String {
+    let mut params: Vec<String> = Vec::new();
+    if !tag_ids.is_empty() {
+        let ids: Vec<String> = tag_ids.iter().map(u32::to_string).collect();
+        params.push(format!("tags={}", ids.join(",")));
+    }
+    if let Some(t) = term {
+        params.push(format!("term={}", url_encode(t)));
+    }
+    if deck {
+        params.push(format!("deck_compatibility={DECK_VERIFIED}"));
+    }
+    format!("{STORE_SEARCH_PAGE}?{}", params.join("&"))
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Steam's tag list, fetched once per run.
+fn store_tags() -> Result<Vec<(u32, String)>> {
+    static TAGS: OnceLock<Vec<(u32, String)>> = OnceLock::new();
+    if let Some(t) = TAGS.get() {
+        return Ok(t.clone());
+    }
+    let body = ureq::get(TAGS_URL)
+        .timeout(HTTP_TIMEOUT)
+        .call()
+        .context("не удалось загрузить теги Steam")?
+        .into_string()?;
+    let tags = parse_tags(&body)?;
+    Ok(TAGS.get_or_init(|| tags).clone())
+}
+
+fn parse_tags(body: &str) -> Result<Vec<(u32, String)>> {
+    let v: Value = serde_json::from_str(body).context("теги Steam: не JSON")?;
+    let tags: Vec<(u32, String)> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let id = u32::try_from(t.get("tagid")?.as_u64()?).ok()?;
+            Some((id, t.get("name")?.as_str()?.to_owned()))
+        })
+        .collect();
+    if tags.is_empty() {
+        bail!("теги Steam: пустой список");
+    }
+    Ok(tags)
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct TagMatch {
+    found: Vec<(u32, String)>,
+    unknown: Vec<String>,
+    /// Real tags sharing a word with an unknown one.
+    suggestions: Vec<String>,
+}
+
+/// Map tag names to Steam tag ids, ignoring case, spaces and dashes
+/// ("rogue-like" = "Roguelike").
+fn match_tags(all: &[(u32, String)], wanted: &[String]) -> TagMatch {
+    let mut m = TagMatch::default();
+    for w in wanted {
+        let key = tokens(w).concat();
+        match all.iter().find(|(_, n)| tokens(n).concat() == key) {
+            Some((id, name)) if !m.found.iter().any(|(f, _)| f == id) => {
+                if m.found.len() < MAX_TAGS {
+                    m.found.push((*id, name.clone()));
+                }
+            }
+            Some(_) => {}
+            None => {
+                m.unknown.push(w.clone());
+                for word in tokens(w).into_iter().filter(|t| t.chars().count() >= 4) {
+                    for (_, name) in all.iter().filter(|(_, n)| tokens(n).concat().contains(&word)) {
+                        if !m.suggestions.contains(name) && m.suggestions.len() < 10 {
+                            m.suggestions.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    m
 }
 
 /// Store country: `DIXIE_STEAM_COUNTRY`, else the `steamCountry` cookie Steam
@@ -445,6 +663,68 @@ mod tests {
         println!("{v:#}");
         assert_eq!(v["result"], "ok");
         assert_eq!(v["items"][0]["name"], "Hades");
+    }
+
+    fn tag_list() -> Vec<(u32, String)> {
+        [(1667, "Horror"), (1721, "Psychological Horror"), (3978, "Survival Horror"), (1716, "Roguelike"), (4166, "Atmospheric")]
+            .iter()
+            .map(|&(id, n)| (id, n.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn tags_match_loosely() {
+        let m = match_tags(&tag_list(), &["psychological horror".into(), "Rogue-like".into(), "Survival Horror".into()]);
+        assert_eq!(m.found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1721, 1716, 3978]);
+        assert!(m.unknown.is_empty());
+    }
+
+    #[test]
+    fn unknown_tag_gets_suggestions() {
+        let m = match_tags(&tag_list(), &["Cosmic Horror".into(), "Atmospheric".into()]);
+        assert_eq!(m.found, [(4166, "Atmospheric".to_owned())]);
+        assert_eq!(m.unknown, ["Cosmic Horror"]);
+        assert_eq!(m.suggestions, ["Horror", "Psychological Horror", "Survival Horror"]);
+    }
+
+    #[test]
+    fn search_page_urls() {
+        assert_eq!(
+            search_page_url(&[1721, 3978], None, true),
+            "https://store.steampowered.com/search/?tags=1721,3978&deck_compatibility=3"
+        );
+        assert_eq!(
+            search_page_url(&[], Some("silent hill & co"), false),
+            "https://store.steampowered.com/search/?term=silent+hill+%26+co"
+        );
+    }
+
+    #[test]
+    fn deck_report_categories() {
+        let r = |c: u64| parse_deck_report(&json!({ "success": 1, "results": { "appid": 1, "resolved_category": c } }).to_string());
+        assert_eq!(r(3), Some("verified"));
+        assert_eq!(r(2), Some("playable"));
+        assert_eq!(r(1), Some("unsupported"));
+        assert_eq!(r(0), Some("unknown"));
+        assert_eq!(parse_deck_report("{}"), None);
+    }
+
+    #[test]
+    fn parses_tag_list() {
+        let t = parse_tags(r#"[{"tagid":1721,"name":"Psychological Horror"},{"bad":1}]"#).unwrap();
+        assert_eq!(t, [(1721, "Psychological Horror".to_owned())]);
+        assert!(parse_tags("[]").is_err());
+    }
+
+    /// Real store: `cargo test live_tags_and_deck -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_tags_and_deck() {
+        let m = match_tags(&store_tags().unwrap(), &["Psychological Horror".into(), "Survival Horror".into()]);
+        assert_eq!(m.found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1721, 3978]);
+        assert_eq!(deck_status(1145360), Some("verified"));
+        let v = call(SEARCH_TOOL, &json!({ "query": "silent hill 2" }));
+        println!("{v:#}");
     }
 
     #[test]
