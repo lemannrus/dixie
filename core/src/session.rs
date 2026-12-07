@@ -25,9 +25,11 @@ const ECHO_TAIL_MS: u64 = 400;
 const KEEPALIVE: Duration = Duration::from_secs(20);
 /// Keep recording briefly after PTT release so the last word isn't clipped.
 const RELEASE_TAIL: Duration = Duration::from_millis(300);
-/// Audio kept from before the wake word fires, so Gemini hears the whole
-/// "Дикси, ..." phrase (the detector fires ~0.2-0.5 s after the word).
-const WAKE_PREROLL: usize = 2 * crate::audio::MIC_RATE as usize;
+/// Audio sent from before the wake word fires. The detector fires ~0.2-0.5 s
+/// after the word, so this keeps the start of "Дикси, где я?" said in one breath
+/// but not the name itself: Gemini doesn't hear a lone "Дикси" during a pause
+/// and has nothing to answer with a greeting (the beep is the acknowledgment).
+const WAKE_PREROLL: usize = crate::audio::MIC_RATE as usize / 2;
 
 /// Runtime-switchable settings shared with the UI server and watchers.
 pub struct Controls {

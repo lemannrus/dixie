@@ -13,6 +13,10 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 const ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 pub const SCREENSHOT_TOOL: &str = "take_screenshot";
+/// Wake mode: the name is mostly cut off before audio reaches Gemini, but a
+/// fragment ("…кси") can slip through; don't greet over the user's request.
+const WAKE_PROMPT: &str = "\n\nТебя зовут голосом: «Дикси», потом звучит сигнал. Если в реплике нет ничего, \
+кроме твоего имени или его обрывка, ответь одним словом «Да?». Не здоровайся и не предлагай помощь.";
 pub const MIC_MIME: &str = "audio/pcm;rate=16000";
 const DEFAULT_OUTPUT_RATE: u32 = 24_000;
 
@@ -164,6 +168,8 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
         }
         // "Дикси… где я?": tolerate a pause after the name instead of answering it alone.
         TalkMode::Wake => {
+            setup["systemInstruction"]["parts"][0]["text"] =
+                Value::from(format!("{}{context}{WAKE_PROMPT}", cfg.system_prompt));
             setup["realtimeInputConfig"] = json!({ "automaticActivityDetection": {
                 "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
                 "silenceDurationMs": 1000,
@@ -339,6 +345,16 @@ mod tests {
         assert_eq!(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore");
         assert_eq!(s["tools"].as_array().unwrap().len(), 1);
         assert_eq!(s["sessionResumption"]["handle"], "h1");
+    }
+
+    #[test]
+    fn setup_wake_prompt() {
+        let m = setup_message(&test_config(), TalkMode::Wake, None, "\nSOMA");
+        let text = m["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("prompt\nSOMA") && text.ends_with(WAKE_PROMPT));
+        assert_eq!(m["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 1000);
+        let m = setup_message(&test_config(), TalkMode::Auto, None, "");
+        assert_eq!(m["setup"]["systemInstruction"]["parts"][0]["text"], "prompt");
     }
 
     #[test]
