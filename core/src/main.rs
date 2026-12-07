@@ -80,6 +80,7 @@ async fn main() -> Result<()> {
         language: language_rx,
         key: key_rx,
         voice: voice_rx,
+        allowed_origins: Arc::new(server::allowed_origins(cfg.listen_addr, &cfg.allowed_origins)),
         model: cfg.model.clone(),
     };
     let server = tokio::spawn(server::serve(cfg.listen_addr, cfg.ui_dir.clone(), hub));

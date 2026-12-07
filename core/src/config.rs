@@ -52,6 +52,8 @@ pub struct Config {
     pub memory_dir: PathBuf,
     /// Steam store details cache.
     pub cache_dir: PathBuf,
+    /// Extra browser origins allowed to open the UI WebSocket.
+    pub allowed_origins: Vec<String>,
     /// LAN port of the phone pairing page (open only while pairing).
     pub pair_port: u16,
     pub model: String,
@@ -149,6 +151,9 @@ impl Config {
 
         Ok(Self {
             api_key,
+            allowed_origins: var("DIXIE_ALLOWED_ORIGINS")
+                .map(|s| s.split(',').map(|o| o.trim().to_owned()).filter(|o| !o.is_empty()).collect())
+                .unwrap_or_default(),
             memory: flag("DIXIE_MEMORY", true)?,
             memory_model: var("DIXIE_MEMORY_MODEL").unwrap_or_else(|| DEFAULT_MEMORY_MODEL.into()),
             memory_dir: crate::memory::default_dir(&key_file),
@@ -219,6 +224,7 @@ pub fn test_config() -> Config {
     Config {
         api_key: Some("test".into()),
         key_file: "gemini_key".into(),
+        allowed_origins: Vec::new(),
         memory: true,
         memory_model: DEFAULT_MEMORY_MODEL.into(),
         memory_dir: "memory".into(),

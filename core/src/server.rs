@@ -9,7 +9,8 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
     },
-    response::IntoResponse,
+    http::{header::ORIGIN, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::get,
     Router,
 };
@@ -31,6 +32,42 @@ pub struct Hub {
     pub key: watch::Receiver<Option<String>>,
     pub voice: watch::Receiver<Option<String>>,
     pub model: String,
+    /// Browser origins allowed to open /ws (see `origin_allowed`).
+    pub allowed_origins: std::sync::Arc<Vec<String>>,
+}
+
+/// The Decky plugin runs inside Steam's UI, served from this origin.
+const STEAM_UI_ORIGIN: &str = "https://steamloopback.host";
+/// `npm run dev` in ui/ (Vite proxies /ws and keeps the page's Origin).
+const VITE_DEV_PORT: u16 = 5173;
+
+/// Origins that may talk to the core: Steam's UI (Decky plugin), the core's own
+/// page, the Vite dev server, plus `extra` (DIXIE_ALLOWED_ORIGINS).
+pub fn allowed_origins(addr: SocketAddr, extra: &[String]) -> Vec<String> {
+    let mut v = vec![STEAM_UI_ORIGIN.to_owned()];
+    for port in [addr.port(), VITE_DEV_PORT] {
+        v.push(format!("http://127.0.0.1:{port}"));
+        v.push(format!("http://localhost:{port}"));
+    }
+    if !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
+        v.push(format!("http://{addr}"));
+    }
+    v.extend(extra.iter().map(|o| o.trim_end_matches('/').to_owned()));
+    v
+}
+
+/// Browsers always send Origin on a WebSocket handshake, and any web page could
+/// otherwise reach ws://127.0.0.1:7777 and read screenshots/transcripts or swap
+/// the key. No Origin = not a browser (a local tool), which could reach the
+/// machine anyway.
+fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> Result<(), String> {
+    let Some(origin) = headers.get(ORIGIN) else { return Ok(()) };
+    let origin = origin.to_str().unwrap_or("<non-ascii>");
+    if allowed.iter().any(|a| a.eq_ignore_ascii_case(origin)) {
+        Ok(())
+    } else {
+        Err(origin.to_owned())
+    }
 }
 
 pub async fn serve(addr: SocketAddr, ui_dir: PathBuf, hub: Hub) -> Result<()> {
@@ -53,8 +90,35 @@ pub async fn serve(addr: SocketAddr, ui_dir: PathBuf, hub: Hub) -> Result<()> {
     axum::serve(listener, app).await.context("UI server crashed")
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, State(hub): State<Hub>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| client(socket, hub))
+async fn ws_handler(ws: WebSocketUpgrade, headers: HeaderMap, State(hub): State<Hub>) -> Response {
+    if let Err(origin) = origin_allowed(&headers, &hub.allowed_origins) {
+        tracing::warn!("rejected WebSocket from origin {origin} (add it to DIXIE_ALLOWED_ORIGINS if it's yours)");
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    ws.on_upgrade(move |socket| client(socket, hub)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_origin(o: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(ORIGIN, o.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn origin_policy() {
+        let allowed = allowed_origins("127.0.0.1:7777".parse().unwrap(), &["https://my.ui/".into()]);
+        assert!(origin_allowed(&HeaderMap::new(), &allowed).is_ok());
+        for ok in ["https://steamloopback.host", "http://127.0.0.1:7777", "http://localhost:7777", "http://localhost:5173", "https://my.ui"] {
+            assert!(origin_allowed(&with_origin(ok), &allowed).is_ok(), "{ok}");
+        }
+        for bad in ["https://evil.example", "http://127.0.0.1:8080", "null", "https://steamloopback.host.evil.example"] {
+            assert_eq!(origin_allowed(&with_origin(bad), &allowed), Err(bad.to_owned()), "{bad}");
+        }
+    }
 }
 
 async fn send_event(tx: &mut futures_util::stream::SplitSink<WebSocket, Message>, ev: &UiEvent) -> bool {
