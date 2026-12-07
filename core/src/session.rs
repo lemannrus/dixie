@@ -8,6 +8,7 @@ use crate::gemini::{self, FunctionCall, LiveSession, ServerEvent, SCREENSHOT_TOO
 use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
 use crate::screenshot;
+use crate::steam;
 use crate::wake::Wake;
 use anyhow::{bail, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -542,6 +543,16 @@ impl Session {
 
     async fn on_tool_call(&mut self, live: &mut LiveSession, call: FunctionCall) -> Result<()> {
         tracing::info!("tool call {} {}", call.name, call.args);
+        if steam::is_tool(&call.name) {
+            self.set_state(AvatarState::Thinking);
+            let (name, args) = (call.name.clone(), call.args.clone());
+            let resp = tokio::task::spawn_blocking(move || steam::call(&name, &args))
+                .await
+                .unwrap_or_else(|e| json!({ "error": format!("{e}") }));
+            live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
+            self.turn_done = false;
+            return Ok(());
+        }
         if call.name != SCREENSHOT_TOOL {
             let resp = json!({ "error": format!("unknown tool {}", call.name) });
             return live.send(gemini::tool_response(&call.id, &call.name, resp)).await;

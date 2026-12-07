@@ -512,6 +512,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "x11rb",
 ]
 

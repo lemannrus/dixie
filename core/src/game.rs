@@ -129,8 +129,9 @@ fn steam_roots() -> Vec<PathBuf> {
     [".local/share/Steam", ".steam/steam"].iter().map(|p| home.join(p)).filter(|p| p.is_dir()).collect()
 }
 
-/// Title from the app manifest in any Steam library (internal storage, SD card).
-fn lookup_name(appid: u32) -> Option<String> {
+/// Steam library folders (internal storage, SD card), without duplicates
+/// (`~/.steam/steam` is usually a symlink to `~/.local/share/Steam`).
+pub(crate) fn libraries() -> Vec<PathBuf> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     for root in steam_roots() {
         libraries.push(root.clone());
@@ -138,7 +139,14 @@ fn lookup_name(appid: u32) -> Option<String> {
             libraries.extend(vdf_values(&vdf, "path").map(PathBuf::from));
         }
     }
-    libraries.iter().find_map(|lib| {
+    let mut seen = std::collections::HashSet::new();
+    libraries.retain(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
+    libraries
+}
+
+/// Title from the app manifest in any Steam library.
+fn lookup_name(appid: u32) -> Option<String> {
+    libraries().iter().find_map(|lib| {
         let acf = std::fs::read_to_string(lib.join(format!("steamapps/appmanifest_{appid}.acf"))).ok()?;
         let name = vdf_values(&acf, "name").next().map(str::to_owned);
         name
@@ -146,7 +154,7 @@ fn lookup_name(appid: u32) -> Option<String> {
 }
 
 /// Values of `"key"  "value"` lines in a text VDF file.
-fn vdf_values<'a>(vdf: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+pub(crate) fn vdf_values<'a>(vdf: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
     vdf.lines().filter_map(move |line| {
         let mut parts = line.trim().split('"').filter(|p| !p.trim().is_empty());
         (parts.next()? == key).then(|| parts.next())?

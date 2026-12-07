@@ -11,6 +11,7 @@ mod resample;
 mod screenshot;
 mod server;
 mod session;
+mod steam;
 mod wake;
 
 use anyhow::Result;

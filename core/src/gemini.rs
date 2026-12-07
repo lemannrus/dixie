@@ -131,7 +131,9 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
         generation["speechConfig"] = Value::Object(speech);
     }
 
-    let mut tools = vec![json!({ "functionDeclarations": [screenshot_declaration()] })];
+    let mut declarations = vec![screenshot_declaration()];
+    declarations.extend(crate::steam::declarations());
+    let mut tools = vec![json!({ "functionDeclarations": declarations })];
     if cfg.google_search {
         tools.push(json!({ "googleSearch": {} }));
     }
@@ -320,6 +322,7 @@ mod tests {
         assert_eq!(s["generationConfig"]["responseModalities"][0], "AUDIO");
         assert!(s["generationConfig"].get("speechConfig").is_none());
         assert_eq!(s["tools"][0]["functionDeclarations"][0]["name"], SCREENSHOT_TOOL);
+        assert_eq!(s["tools"][0]["functionDeclarations"][1]["name"], crate::steam::LAUNCH_TOOL);
         assert!(s["tools"][1].get("googleSearch").is_some());
         assert!(s.get("realtimeInputConfig").is_none());
         assert_eq!(s["sessionResumption"], json!({}));
