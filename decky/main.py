@@ -152,12 +152,19 @@ class Plugin:
         proc = self.proc
         if proc is None or proc.returncode is not None:
             return
+        started = time.monotonic()
         proc.terminate()
         try:
             await asyncio.wait_for(proc.wait(), STOP_TIMEOUT)
         except asyncio.TimeoutError:
+            decky.logger.warning(f"core {proc.pid} ignored SIGTERM for {STOP_TIMEOUT:.0f}s, killing it")
             proc.kill()
-            await proc.wait()
+            try:
+                # Never block unload past Decky's 5 s limit, whatever wait() waits on.
+                await asyncio.wait_for(proc.wait(), 1.0)
+            except asyncio.TimeoutError:
+                decky.logger.warning(f"core {proc.pid} still not reaped after SIGKILL")
+        decky.logger.info(f"core stopped in {time.monotonic() - started:.2f}s")
 
     def _rotate_log(self):
         try:
