@@ -1,5 +1,6 @@
 //! Orchestrator: mic -> Gemini -> speakers, tool calls, avatar state, reconnects.
 
+use crate::apikey;
 use crate::audio::AudioHandle;
 use crate::config::{Config, ScreenshotDelivery, TalkMode};
 use crate::game::{self, Game, Spoilers};
@@ -9,6 +10,7 @@ use crate::protocol::{AvatarState, Role, UiCommand, UiEvent};
 use crate::ptt_hid::{PttButton, PttSelection};
 use crate::screenshot;
 use crate::steam;
+use crate::memory::{self, Key as MemoryKey};
 use crate::wake::Wake;
 use anyhow::{bail, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -36,9 +38,18 @@ pub struct Controls {
     pub mode_tx: watch::Sender<TalkMode>,
     pub spoilers_tx: watch::Sender<Spoilers>,
     pub language_tx: watch::Sender<Language>,
+    pub voice_tx: watch::Sender<Option<String>>,
+    /// Hint of the key in use (see `apikey::hint`), None = no key.
+    pub key_tx: watch::Sender<Option<String>>,
     pub game_rx: watch::Receiver<Option<Game>>,
     pub ptt_selection: PttSelection,
     pub overlay: crate::overlay::Control,
+}
+
+/// Ways a Gemini key arrives besides the UI WebSocket: the phone pairing page.
+pub struct KeySources {
+    pub pairing: crate::pairing::Pairing,
+    pub requests: mpsc::Receiver<crate::pairing::KeyRequest>,
 }
 
 enum Flow {
@@ -54,6 +65,22 @@ pub struct Session {
     mode_tx: watch::Sender<TalkMode>,
     spoilers_tx: watch::Sender<Spoilers>,
     language_tx: watch::Sender<Language>,
+    key_tx: watch::Sender<Option<String>>,
+    voice_tx: watch::Sender<Option<String>>,
+    /// Voice just switched: have Dixie say something in it once reconnected.
+    greet_pending: bool,
+    memory: memory::Store,
+    memory_on: bool,
+    /// Conversation since the last memory flush. Mutex: filled from `emit(&self)`.
+    transcript: std::sync::Mutex<memory::Transcript>,
+    /// One summarization at a time, so two flushes don't overwrite each other's note.
+    summarizing: Arc<tokio::sync::Mutex<()>>,
+    /// Per-game details from the plugin and the Steam store.
+    client_infos: std::collections::HashMap<u32, crate::gameinfo::ClientInfo>,
+    store_infos: std::collections::HashMap<u32, crate::gameinfo::StoreInfo>,
+    api_key: Option<String>,
+    pairing: crate::pairing::Pairing,
+    key_requests: mpsc::Receiver<crate::pairing::KeyRequest>,
     game_rx: watch::Receiver<Option<Game>>,
     ptt_selection: PttSelection,
     overlay: crate::overlay::Control,
@@ -99,9 +126,22 @@ impl Session {
         controls: Controls,
         commands: mpsc::Receiver<UiCommand>,
         mic: mpsc::Receiver<Vec<i16>>,
+        keys: KeySources,
     ) -> Self {
-        let Controls { mode_tx, spoilers_tx, language_tx, game_rx, ptt_selection, overlay } = controls;
+        let Controls { mode_tx, spoilers_tx, language_tx, voice_tx, key_tx, game_rx, ptt_selection, overlay } = controls;
         Self {
+            voice_tx,
+            greet_pending: false,
+            memory: memory::Store::new(cfg.memory_dir.clone()),
+            memory_on: cfg.memory,
+            transcript: Default::default(),
+            summarizing: Default::default(),
+            client_infos: Default::default(),
+            store_infos: Default::default(),
+            api_key: cfg.api_key.clone(),
+            pairing: keys.pairing,
+            key_requests: keys.requests,
+            key_tx,
             ptt_selection,
             overlay,
             last_sent: std::time::Instant::now(),
@@ -141,14 +181,18 @@ impl Session {
     pub async fn run(mut self) {
         let mut backoff = Duration::from_secs(1);
         loop {
+            let Some(key) = self.api_key.clone() else {
+                self.wait_for_key().await;
+                continue;
+            };
             self.set_state(AvatarState::Connecting);
             self.ensure_wake();
             self.ensure_aec().await;
             // Mark the current game as seen: it goes into this session's prompt.
-            let context = game::context_prompt(self.game_rx.borrow_and_update().as_ref(), self.spoilers)
-                + &self.language.prompt();
+            let game = self.game_rx.borrow_and_update().clone();
+            let context = self.build_context(game.as_ref()).await;
             self.restart_pending = false;
-            match LiveSession::connect(&self.cfg, self.mode, self.resume_handle.as_deref(), &context).await {
+            match LiveSession::connect(&self.cfg, &key, self.mode, self.resume_handle.as_deref(), &context).await {
                 Ok(mut live) => {
                     tracing::info!(
                         "connected to {} ({}, mode={})",
@@ -158,6 +202,12 @@ impl Session {
                     );
                     backoff = Duration::from_secs(1);
                     self.set_state(AvatarState::Idle);
+                    if std::mem::take(&mut self.greet_pending) {
+                        if live.send(gemini::text_turn(crate::voice::GREETING_PROMPT)).await.is_ok() {
+                            self.turn_done = false;
+                            self.set_state(AvatarState::Thinking);
+                        }
+                    }
                     let result = self.drive(&mut live).await;
                     live.close().await;
                     self.reset_turn();
@@ -167,7 +217,15 @@ impl Session {
                     }
                 }
                 Err(e) => {
-                    self.report_error(format!("{e:#}"));
+                    let message = format!("{e:#}");
+                    if apikey::is_rejected(&message) {
+                        // Retrying won't help: wait for a new key from the panel.
+                        tracing::error!("{message}");
+                        self.api_key = None;
+                        self.publish_key(apikey::explain_error(&message).map(Into::into));
+                        continue;
+                    }
+                    self.report_error(apikey::explain_error(&message).map(Into::into).unwrap_or(message));
                     // A stale handle can itself be the reason; start fresh next time.
                     self.resume_handle = None;
                 }
@@ -185,8 +243,17 @@ impl Session {
         // Mic open all the time except in PTT mode (only while held).
         self.audio.set_mic(self.mode != TalkMode::PushToTalk);
         self.drain_mic();
-        // Commands queued while offline (PTT presses etc.) are stale.
-        while self.commands.try_recv().is_ok() {}
+        // Commands queued while offline: PTT presses, text and screenshots are
+        // stale by now; settings, game details and keys still apply.
+        let queued: Vec<UiCommand> = std::iter::from_fn(|| self.commands.try_recv().ok()).collect();
+        for cmd in queued {
+            if matches!(cmd, UiCommand::Ptt { .. } | UiCommand::Text { .. } | UiCommand::Screenshot) {
+                continue;
+            }
+            if let Flow::Reconnect = self.on_command(live, cmd).await? {
+                return Ok(());
+            }
+        }
 
         loop {
             tokio::select! {
@@ -212,9 +279,20 @@ impl Session {
                         return Ok(());
                     }
                 }
+                Some(req) = self.key_requests.recv() => {
+                    let result = self.try_key(&req.key).await;
+                    let adopted = result.is_ok();
+                    let _ = req.reply.send(result);
+                    if adopted {
+                        return Ok(());
+                    }
+                }
                 Ok(()) = self.game_rx.changed() => {
+                    // What was said so far belongs to the previous game.
+                    self.flush_memory();
                     let name = self.game_rx.borrow().as_ref().map(|g| g.name.clone());
                     self.emit(UiEvent::Game { name });
+                    self.emit_memory();
                     self.restart_pending = true;
                 }
                 _ = tick.tick() => {
@@ -228,6 +306,9 @@ impl Session {
                         if self.state == AvatarState::Listening {
                             self.set_state(AvatarState::Idle);
                         }
+                    }
+                    if self.memory_on && self.is_quiet() && self.transcript_idle() {
+                        self.flush_memory();
                     }
                     if self.restart_pending && self.is_quiet() {
                         // New system prompt needs a new session (resuming keeps the old one).
@@ -380,7 +461,90 @@ impl Session {
         self.last_activity = std::time::Instant::now();
     }
 
-    async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<Flow> {
+    /// Offline until the user enters a Gemini key; settings still apply meanwhile.
+    async fn wait_for_key(&mut self) {
+        self.set_state(AvatarState::Connecting);
+        self.audio.set_mic(false);
+        self.publish_key(None);
+        while self.api_key.is_none() {
+            let cmd = tokio::select! {
+                Some(req) = self.key_requests.recv() => {
+                    let result = self.try_key(&req.key).await;
+                    let _ = req.reply.send(result);
+                    continue;
+                }
+                cmd = self.commands.recv() => match cmd {
+                    Some(cmd) => cmd,
+                    // Every command sender is gone: nothing can ever bring a key.
+                    None => return std::future::pending().await,
+                },
+            };
+            match self.apply_setting(cmd) {
+                Ok(_) => {}
+                Err(UiCommand::SetApiKey { key }) => {
+                    let _ = self.try_key(&key).await; // outcome goes to UIs as an api_key event
+                }
+                Err(UiCommand::ClearApiKey) => self.forget_key(),
+                Err(other) => tracing::debug!("no Gemini key yet, ignoring {other:?}"),
+            }
+        }
+    }
+
+    /// Validates `raw` with a throwaway Gemini session, then saves and adopts it.
+    /// Ok = hint of the adopted key, Err = why it was refused (also sent to UIs).
+    async fn try_key(&mut self, raw: &str) -> std::result::Result<String, String> {
+        let key = match apikey::normalize(raw) {
+            Ok(k) => k,
+            Err(e) => {
+                let why = format!("{e}");
+                self.publish_key(Some(why.clone()));
+                return Err(why);
+            }
+        };
+        tracing::info!("checking new Gemini key {}", apikey::hint(&key));
+        match LiveSession::connect(&self.cfg, &key, self.mode, None, "").await {
+            Ok(test) => test.close().await,
+            Err(e) => {
+                let message = format!("{e:#}");
+                tracing::warn!("new Gemini key rejected: {message}");
+                let why = apikey::explain_error(&message).map(Into::into).unwrap_or(message);
+                self.publish_key(Some(why.clone()));
+                return Err(why);
+            }
+        }
+        if let Err(e) = apikey::save(&self.cfg.key_file, &key) {
+            // Still usable for this run; say why it won't survive a restart.
+            tracing::error!("{e:#}");
+            self.emit(UiEvent::Error { message: format!("Ключ работает, но не сохранился: {e:#}") });
+        } else {
+            tracing::info!("Gemini key saved to {}", self.cfg.key_file.display());
+        }
+        let hint = apikey::hint(&key);
+        self.api_key = Some(key);
+        self.resume_handle = None;
+        self.publish_key(None);
+        self.pairing.stop();
+        Ok(hint)
+    }
+
+    fn forget_key(&mut self) {
+        if let Err(e) = apikey::clear(&self.cfg.key_file) {
+            self.report_error(format!("{e:#}"));
+        }
+        tracing::info!("Gemini key forgotten");
+        self.api_key = None;
+        self.resume_handle = None;
+        self.publish_key(None);
+    }
+
+    fn publish_key(&self, error: Option<String>) {
+        let hint = self.api_key.as_deref().map(apikey::hint);
+        self.key_tx.send_replace(hint.clone());
+        self.emit(UiEvent::ApiKey { set: hint.is_some(), hint, error });
+    }
+
+    /// Settings that don't need a live Gemini session. `Err` hands back anything else.
+    fn apply_setting(&mut self, cmd: UiCommand) -> std::result::Result<Flow, UiCommand> {
         match cmd {
             UiCommand::SetMode { mode } => match TalkMode::parse(&mode) {
                 Some(m) if m != self.mode => {
@@ -420,6 +584,20 @@ impl Session {
                 Some(_) => {}
                 None => tracing::warn!("unknown language `{language}`"),
             },
+            UiCommand::SetVoice { voice } => match crate::voice::parse(&voice) {
+                Ok(v) if v != self.cfg.voice.as_deref() => {
+                    tracing::info!("voice -> {}", v.unwrap_or("default"));
+                    let v = v.map(String::from);
+                    // Voice lives in the session setup: fresh session, then a sample phrase.
+                    Arc::make_mut(&mut self.cfg).voice = v.clone();
+                    self.voice_tx.send_replace(v.clone());
+                    self.emit(UiEvent::Voice { voice: v });
+                    self.restart_pending = true;
+                    self.greet_pending = true;
+                }
+                Ok(_) => {}
+                Err(()) => tracing::warn!("unknown voice `{voice}`"),
+            },
             UiCommand::SetOverlay { enabled, corner } => match crate::overlay::Corner::parse(&corner) {
                 Some(c) => {
                     tracing::info!("overlay -> {} {corner}", if enabled { "on" } else { "off" });
@@ -434,6 +612,81 @@ impl Session {
                 }
                 None => tracing::warn!("unknown PTT button `{button}`"),
             },
+            UiCommand::StartPairing => {
+                let pairing = self.pairing.clone();
+                tokio::spawn(async move { pairing.start().await });
+            }
+            UiCommand::StopPairing => self.pairing.stop(),
+            UiCommand::GameInfo(info) => {
+                let current = self.game_rx.borrow().as_ref().map(|g| g.appid);
+                // Only the first report per game reshapes the prompt; later ones (plugin
+                // reconnects, playtime ticking up) must not reset a conversation.
+                let first = !self.client_infos.contains_key(&info.appid);
+                tracing::info!(
+                    "game info: appid={} playtime={:?} achievements={}",
+                    info.appid,
+                    info.playtime_min,
+                    info.achievements.as_ref().map_or("none".into(), |a| a.to_string())
+                );
+                if first && current == Some(info.appid) {
+                    self.restart_pending = true;
+                }
+                self.client_infos.insert(info.appid, info);
+            }
+            UiCommand::GetMemory => self.emit_memory(),
+            UiCommand::SetMemory { enabled } => {
+                if enabled != self.memory_on {
+                    tracing::info!("memory -> {}", if enabled { "on" } else { "off" });
+                    self.memory_on = enabled;
+                    self.transcript.lock().unwrap().clear();
+                    self.restart_pending = true; // notes in or out of the prompt
+                }
+                self.emit_memory();
+            }
+            UiCommand::ForgetMemory => {
+                let key = self.memory_key();
+                tracing::info!("forgetting memory for {key:?}");
+                self.transcript.lock().unwrap().clear();
+                if let Err(e) = self.memory.forget(key) {
+                    self.report_error(format!("{e:#}"));
+                }
+                self.restart_pending = true; // the live session still has the notes
+                self.emit_memory();
+            }
+            other => return Err(other),
+        }
+        Ok(Flow::Continue)
+    }
+
+    async fn on_command(&mut self, live: &mut LiveSession, cmd: UiCommand) -> Result<Flow> {
+        let cmd = match self.apply_setting(cmd) {
+            Ok(flow) => return Ok(flow),
+            Err(cmd) => cmd,
+        };
+        match cmd {
+            UiCommand::SetApiKey { key } => {
+                if self.try_key(&key).await.is_ok() {
+                    return Ok(Flow::Reconnect);
+                }
+            }
+            UiCommand::ClearApiKey => {
+                self.forget_key();
+                return Ok(Flow::Reconnect);
+            }
+            // Already handled by apply_setting.
+            UiCommand::SetMode { .. }
+            | UiCommand::SetPttButton { .. }
+            | UiCommand::SetSpoilers { .. }
+            | UiCommand::SetLanguage { .. }
+            | UiCommand::SetVoice { .. }
+            | UiCommand::SetOverlay { .. }
+            | UiCommand::StartPairing
+            | UiCommand::StopPairing
+            | UiCommand::GameInfo(_)
+            | UiCommand::GetMemory
+            | UiCommand::SetMemory { .. }
+            | UiCommand::ForgetMemory
+            | UiCommand::Log { .. } => {}
             UiCommand::Ptt { down } if self.mode == TalkMode::PushToTalk => {
                 tracing::info!("PTT {}", if down { "down" } else { "up" });
                 if down && !self.ptt_down {
@@ -555,6 +808,14 @@ impl Session {
             self.turn_done = false;
             return Ok(());
         }
+        if call.name == crate::gameinfo::ACHIEVEMENTS_TOOL {
+            let game = self.game_rx.borrow().clone();
+            let info = game.as_ref().and_then(|g| self.client_infos.get(&g.appid));
+            let resp = crate::gameinfo::achievements_response(game.as_ref().map(|g| g.name.as_str()), info, &call.args);
+            live.send(gemini::tool_response(&call.id, &call.name, resp)).await?;
+            self.turn_done = false;
+            return Ok(());
+        }
         if call.name != SCREENSHOT_TOOL {
             let resp = json!({ "error": format!("unknown tool {}", call.name) });
             return live.send(gemini::tool_response(&call.id, &call.name, resp)).await;
@@ -657,7 +918,108 @@ impl Session {
     }
 
     fn emit(&self, ev: UiEvent) {
+        if self.memory_on {
+            match &ev {
+                UiEvent::Transcript { role, text } => {
+                    let game = self.game_rx.borrow();
+                    let (key, name) = (
+                        MemoryKey::from_appid(game.as_ref().map(|g| g.appid)),
+                        game.as_ref().map(|g| g.name.as_str()),
+                    );
+                    self.transcript.lock().unwrap().push(key, name, *role, text)
+                }
+                UiEvent::TurnEnd => self.transcript.lock().unwrap().turn_end(),
+                _ => {}
+            }
+        }
         let _ = self.events.send(ev);
+    }
+
+    /// System prompt additions: game, spoilers, language, game details, memory notes.
+    async fn build_context(&mut self, game: Option<&Game>) -> String {
+        let mut context = game::context_prompt(game, self.spoilers) + &self.language.prompt();
+        if let Some(g) = game {
+            let store = self.store_info(g.appid).await;
+            context += &crate::gameinfo::prompt(self.client_infos.get(&g.appid), store.as_ref());
+        }
+        if self.memory_on {
+            context += &memory::prompt(self.memory.load(MemoryKey::from_appid(game.map(|g| g.appid))).as_ref());
+        }
+        context
+    }
+
+    /// Steam store details: memory, disk cache, then the store (bounded wait).
+    async fn store_info(&mut self, appid: u32) -> Option<crate::gameinfo::StoreInfo> {
+        if let Some(s) = self.store_infos.get(&appid) {
+            return Some(s.clone());
+        }
+        let dir = self.cfg.cache_dir.clone();
+        let lookup = tokio::task::spawn_blocking(move || crate::gameinfo::store_info(&dir, appid));
+        let info = tokio::time::timeout(Duration::from_secs(5), lookup).await.ok()?.ok()??;
+        self.store_infos.insert(appid, info.clone());
+        Some(info)
+    }
+
+    fn memory_key(&self) -> MemoryKey {
+        MemoryKey::from_appid(self.game_rx.borrow().as_ref().map(|g| g.appid))
+    }
+
+    fn current_game_name(&self) -> Option<String> {
+        self.game_rx.borrow().as_ref().map(|g| g.name.clone())
+    }
+
+    fn transcript_idle(&self) -> bool {
+        let t = self.transcript.lock().unwrap();
+        !t.is_empty() && t.idle_for().is_some_and(|d| d >= memory::IDLE_FLUSH)
+    }
+
+    /// Folds the collected conversation into the game's note, in the background.
+    fn flush_memory(&self) {
+        let Some((key, game_name, lines)) = self.transcript.lock().unwrap().take() else { return };
+        let Some(api_key) = self.api_key.clone() else { return };
+        let store = self.memory.clone();
+        let model = self.cfg.memory_model.clone();
+        let lock = self.summarizing.clone();
+        let events = self.events.clone();
+        let game_rx = self.game_rx.clone();
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            let result = tokio::task::spawn_blocking(move || {
+                let previous = store.load(key);
+                let name = game_name.or_else(|| previous.as_ref().and_then(|n| n.name.clone()));
+                let text = memory::summarize(&api_key, &model, name.as_deref(), previous.as_ref(), &lines)?;
+                let note = memory::Note { name, text, updated: memory::now() };
+                store.save(key, &note)?;
+                anyhow::Ok(note)
+            })
+            .await;
+            match result {
+                Ok(Ok(note)) => {
+                    tracing::info!("memory updated for {key:?} ({} chars)", note.text.chars().count());
+                    let current = MemoryKey::from_appid(game_rx.borrow().as_ref().map(|g| g.appid));
+                    if current == key {
+                        let _ = events.send(UiEvent::Memory {
+                            enabled: true,
+                            game: note.name.clone(),
+                            text: Some(note.text),
+                            updated: Some(note.updated),
+                        });
+                    }
+                }
+                Ok(Err(e)) => tracing::warn!("memory not updated for {key:?}: {e:#}"),
+                Err(e) => tracing::warn!("memory task failed: {e}"),
+            }
+        });
+    }
+
+    fn emit_memory(&self) {
+        let note = if self.memory_on { self.memory.load(self.memory_key()) } else { None };
+        self.emit(UiEvent::Memory {
+            enabled: self.memory_on,
+            game: self.current_game_name(),
+            text: note.as_ref().map(|n| n.text.clone()),
+            updated: note.map(|n| n.updated),
+        });
     }
 }
 

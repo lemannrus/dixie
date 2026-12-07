@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = "2"
 sherpa-onnx = "2.0.3"
 x11rb = "0.14"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

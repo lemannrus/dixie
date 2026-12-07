@@ -9,6 +9,38 @@ export interface Line {
   text: string;
 }
 
+export interface KeyStatus {
+  set: boolean;
+  /** Last 4 chars (`…abcd`), never the key. */
+  hint: string | null;
+  error: string | null;
+  /** A key was sent and Gemini hasn't answered yet. */
+  checking: boolean;
+}
+
+export interface PairingStatus {
+  /** One-time LAN link the QR code encodes; null while starting or after an error. */
+  url: string | null;
+  qrSvg: string | null;
+  error: string | null;
+  starting: boolean;
+}
+
+export interface MemoryStatus {
+  enabled: boolean;
+  game: string | null;
+  /** Notes about the current game; null = none yet. */
+  text: string | null;
+  updated: number | null;
+}
+
+/** What the Steam client says about the running game (shown under its name). */
+export interface GameStats {
+  appid: number;
+  playtimeMin: number | null;
+  achievements: { unlocked: number; total: number } | null;
+}
+
 export interface Snapshot {
   connected: boolean;
   state: AvatarState;
@@ -16,9 +48,17 @@ export interface Snapshot {
   game: string | null;
   spoilers: Spoilers | null;
   language: Language | null;
+  /** "" = model default, null = not reported yet. */
+  voice: string | null;
   lines: Line[];
   screenshot: string | null;
   error: string | null;
+  /** Null until the core reports it. */
+  key: KeyStatus | null;
+  /** Null when no phone pairing is open. */
+  pairing: PairingStatus | null;
+  memory: MemoryStatus | null;
+  stats: GameStats | null;
 }
 
 /**
@@ -40,6 +80,8 @@ export class DixieStore {
   desiredButton: PttButton;
   desiredSpoilers: Spoilers;
   desiredLanguage: Language;
+  /** "" = model default. */
+  desiredVoice = "";
   overlay: { enabled: boolean; corner: Corner } = { enabled: true, corner: "top-right" };
 
   snap: Snapshot = {
@@ -49,10 +91,22 @@ export class DixieStore {
     game: null,
     spoilers: null,
     language: null,
+    voice: null,
     lines: [],
     screenshot: null,
     error: null,
+    key: null,
+    pairing: null,
+    memory: null,
+    stats: null,
   };
+  /** App id whose details the core already has (null = resend on next poll). */
+  private infoSentFor: number | null = null;
+  /** Achievements are re-read this often while a game runs; sent again only when changed. */
+  private static readonly ACH_REFRESH_MS = 60_000;
+  private achCheckedAt = 0;
+  private achUnlocked: number | null = null;
+  private infoTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(desiredMode: TalkMode, desiredButton: PttButton, desiredSpoilers: Spoilers, desiredLanguage: Language) {
     this.desiredMode = desiredMode;
@@ -60,6 +114,7 @@ export class DixieStore {
     this.desiredSpoilers = desiredSpoilers;
     this.desiredLanguage = desiredLanguage;
     this.open();
+    this.infoTimer = setInterval(() => void this.pollGame(), 5000);
   }
 
   subscribe(fn: () => void): () => void {
@@ -95,16 +150,121 @@ export class DixieStore {
     this.send({ type: "set_language", language });
   }
 
+  setApiKey(key: string): void {
+    this.send({ type: "set_api_key", key });
+    const prev = this.snap.key ?? { set: false, hint: null, error: null, checking: false };
+    this.update({ key: { ...prev, error: null, checking: true } });
+  }
+
+  startPairing(): void {
+    this.send({ type: "start_pairing" });
+    this.update({ pairing: { url: null, qrSvg: null, error: null, starting: true } });
+  }
+
+  stopPairing(): void {
+    this.send({ type: "stop_pairing" });
+    this.update({ pairing: null });
+  }
+
+  clearApiKey(): void {
+    this.send({ type: "clear_api_key" });
+  }
+
+  setVoice(voice: string): void {
+    this.desiredVoice = voice;
+    this.send({ type: "set_voice", voice });
+  }
+
   setMode(mode: TalkMode): void {
     this.desiredMode = mode;
     this.send({ type: "set_mode", mode });
   }
 
+  setMemory(enabled: boolean): void {
+    this.send({ type: "set_memory", enabled });
+  }
+
+  forgetMemory(): void {
+    this.send({ type: "forget_memory" });
+  }
+
   dispose(): void {
     this.closed = true;
+    if (this.infoTimer) clearInterval(this.infoTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.ws?.close();
     this.listeners.clear();
+  }
+
+  /**
+   * Running game details from the Steam client, sent once per game. Steam UI
+   * internals are undocumented: every read is guarded, missing data is just left out.
+   */
+  private async pollGame(): Promise<void> {
+    let appid: number | undefined;
+    try {
+      appid = SteamUIStore?.MainRunningAppID;
+    } catch {
+      return;
+    }
+    if (!appid) {
+      if (this.snap.stats) this.update({ stats: null });
+      this.infoSentFor = null;
+      return;
+    }
+    if (!this.snap.connected) return;
+    const newGame = appid !== this.infoSentFor;
+    if (!newGame && Date.now() - this.achCheckedAt < DixieStore.ACH_REFRESH_MS) return;
+    this.infoSentFor = appid;
+    this.achCheckedAt = Date.now();
+
+    let playtimeMin: number | null = null;
+    try {
+      playtimeMin = appStore?.GetAppOverviewByAppID(appid)?.minutes_playtime_forever ?? null;
+    } catch {
+      /* not available in this Steam build */
+    }
+    type Ach = NonNullable<Extract<UiCommand, { type: "game_info" }>["achievements"]>;
+    let achievements: Ach | null = null;
+    try {
+      const all = (await SteamClient.Apps.GetMyAchievementsForApp(String(appid)))?.data?.rgAchievements ?? [];
+      if (all.length > 0) {
+        const got = all.filter((a) => a.bAchieved).sort((a, b) => b.rtUnlocked - a.rtUnlocked);
+        achievements = {
+          unlocked: got.length,
+          total: all.length,
+          recent: got.slice(0, 3).map((a) => a.strName),
+          // Hidden locked ones stay out: their names are spoilers.
+          list: all
+            .filter((a) => a.bAchieved || !a.bHidden)
+            .map((a) => ({
+              name: a.strName,
+              description: a.strDescription ?? "",
+              unlocked: a.bAchieved,
+              ...(a.bAchieved && a.rtUnlocked ? { when: a.rtUnlocked } : {}),
+              ...(typeof a.flAchieved === "number" ? { rarity: a.flAchieved } : {}),
+            })),
+        };
+      }
+    } catch {
+      /* game without achievements or API changed */
+    }
+    const unlocked = achievements?.unlocked ?? null;
+    if (!newGame && unlocked === this.achUnlocked) return; // nothing new to tell the core
+    this.achUnlocked = unlocked;
+    this.update({
+      stats: {
+        appid,
+        playtimeMin,
+        achievements: achievements && { unlocked: achievements.unlocked, total: achievements.total },
+      },
+    });
+    this.send({
+      type: "game_info",
+      appid,
+      ...(playtimeMin != null ? { playtime_min: playtimeMin } : {}),
+      achievements,
+    });
   }
 
   private update(patch: Partial<Snapshot>): void {
@@ -137,7 +297,7 @@ export class DixieStore {
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
-      this.update({ connected: false, state: "connecting" });
+      this.update({ connected: false, state: "connecting", key: null, pairing: null });
       this.scheduleRetry();
     };
   }
@@ -151,12 +311,16 @@ export class DixieStore {
   private onEvent(ev: UiEvent): void {
     switch (ev.type) {
       case "hello":
-        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers, language: ev.language });
+        this.update({ mode: ev.mode, game: ev.game, spoilers: ev.spoilers, language: ev.language, voice: ev.voice ?? "" });
         this.send({ type: "set_ptt_button", button: this.desiredButton });
         this.send({ type: "set_overlay", ...this.overlay });
         // Before set_mode: both restart the session, these only once it's idle.
         if (ev.spoilers !== this.desiredSpoilers) this.send({ type: "set_spoilers", level: this.desiredSpoilers });
         if (ev.language !== this.desiredLanguage) this.send({ type: "set_language", language: this.desiredLanguage });
+        if ((ev.voice ?? "") !== this.desiredVoice) this.send({ type: "set_voice", voice: this.desiredVoice });
+        this.send({ type: "get_memory" });
+        this.infoSentFor = null; // a restarted core has forgotten it
+        void this.pollGame();
         if (ev.mode !== this.desiredMode) this.send({ type: "set_mode", mode: this.desiredMode });
         break;
       case "mode":
@@ -170,6 +334,9 @@ export class DixieStore {
         break;
       case "language":
         this.update({ language: ev.language });
+        break;
+      case "voice":
+        this.update({ voice: ev.voice ?? "" });
         break;
       case "state":
         this.update({ state: ev.state });
@@ -197,6 +364,22 @@ export class DixieStore {
         break;
       case "error":
         this.update({ error: ev.message });
+        break;
+      case "memory":
+        this.update({ memory: { enabled: ev.enabled, game: ev.game, text: ev.text, updated: ev.updated } });
+        break;
+      case "pairing":
+        this.update({
+          pairing:
+            ev.url || ev.error ? { url: ev.url, qrSvg: ev.qr_svg, error: ev.error, starting: false } : null,
+        });
+        break;
+      case "api_key":
+        // Clear a stale "no key" error once a working key is in.
+        this.update({
+          key: { set: ev.set, hint: ev.hint, error: ev.error, checking: false },
+          ...(ev.set && !ev.error ? { error: null } : {}),
+        });
         break;
     }
   }

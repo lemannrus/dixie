@@ -1,9 +1,13 @@
 mod aec;
+mod apikey;
 mod audio;
 mod config;
 mod game;
+mod gameinfo;
 mod language;
+mod memory;
 mod overlay;
+mod pairing;
 mod gemini;
 mod protocol;
 mod ptt_hid;
@@ -11,6 +15,7 @@ mod resample;
 mod screenshot;
 mod server;
 mod session;
+mod voice;
 mod steam;
 mod wake;
 
@@ -52,6 +57,13 @@ async fn main() -> Result<()> {
     let (mode_tx, mode_rx) = watch::channel(cfg.mode);
     let (spoilers_tx, spoilers_rx) = watch::channel(cfg.spoilers);
     let (language_tx, language_rx) = watch::channel(cfg.language);
+    let (voice_tx, voice_rx) = watch::channel(cfg.voice.clone());
+    let (key_tx, key_rx) = watch::channel(cfg.api_key.as_deref().map(apikey::hint));
+    if cfg.api_key.is_none() {
+        tracing::warn!("no Gemini API key yet: enter it in the Decky panel or set GEMINI_API_KEY in .env");
+    }
+    let (key_req_tx, key_req_rx) = mpsc::channel(4);
+    let pairing = pairing::Pairing::new(cfg.pair_port, key_req_tx, events.clone());
     let game_rx = game::spawn_watcher();
     let overlay = overlay::Control::new(cfg.overlay, cfg.overlay_corner);
     overlay::spawn(overlay.clone(), cfg.ui_dir.join("avatar"), cfg.overlay_size, state_rx.clone(), events.subscribe());
@@ -66,6 +78,8 @@ async fn main() -> Result<()> {
         game: game_rx.clone(),
         spoilers: spoilers_rx,
         language: language_rx,
+        key: key_rx,
+        voice: voice_rx,
         model: cfg.model.clone(),
     };
     let server = tokio::spawn(server::serve(cfg.listen_addr, cfg.ui_dir.clone(), hub));
@@ -74,9 +88,10 @@ async fn main() -> Result<()> {
         audio,
         events,
         state_tx,
-        session::Controls { mode_tx, spoilers_tx, language_tx, game_rx, ptt_selection, overlay },
+        session::Controls { mode_tx, spoilers_tx, language_tx, voice_tx, key_tx, game_rx, ptt_selection, overlay },
         cmd_rx,
         mic_rx,
+        session::KeySources { pairing, requests: key_req_rx },
     );
 
     tokio::select! {

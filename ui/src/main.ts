@@ -99,6 +99,13 @@ function onEvent(ev: UiEvent): void {
     case "error":
       systemLine(`⚠ ${ev.message}`);
       break;
+    case "api_key":
+      if (ev.error) systemLine(`⚠ ${ev.error}`);
+      if (!ev.set) {
+        statusEl.textContent = "нужен ключ Gemini";
+        systemLine("Нет ключа Gemini: введи его в панели Decky или впиши GEMINI_API_KEY в .env и перезапусти ядро");
+      }
+      break;
   }
 }
 

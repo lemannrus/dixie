@@ -41,7 +41,19 @@ pub enum ScreenshotDelivery {
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub api_key: String,
+    /// None until the user enters one (Decky panel) or sets GEMINI_API_KEY.
+    pub api_key: Option<String>,
+    /// Where a key entered from a UI is saved.
+    pub key_file: PathBuf,
+    /// Per-game notes from past conversations (memory.rs).
+    pub memory: bool,
+    /// Gemini text model that writes those notes.
+    pub memory_model: String,
+    pub memory_dir: PathBuf,
+    /// Steam store details cache.
+    pub cache_dir: PathBuf,
+    /// LAN port of the phone pairing page (open only while pairing).
+    pub pair_port: u16,
     pub model: String,
     pub voice: Option<String>,
     /// Initial reply language; UIs can switch it at runtime.
@@ -74,6 +86,8 @@ pub struct Config {
 }
 
 pub const DEFAULT_MODEL: &str = "gemini-4-live";
+/// Text model for memory notes; the alias follows Google's current Flash.
+pub const DEFAULT_MEMORY_MODEL: &str = "gemini-flash-latest";
 
 const DEFAULT_PROMPT: &str = "\
 Ты — Дикси, дружелюбный голосовой ИИ-компаньон геймера. Пользователь чаще всего играет \
@@ -104,8 +118,9 @@ fn flag(name: &str, default: bool) -> Result<bool> {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let api_key = var("GEMINI_API_KEY")
-            .context("GEMINI_API_KEY is not set (copy .env.example to .env and fill it in)")?;
+        let key_file: PathBuf = var("DIXIE_KEY_FILE").map(Into::into).unwrap_or_else(crate::apikey::default_path);
+        // A key entered in the panel wins over .env: it is the newer choice.
+        let api_key = crate::apikey::load(&key_file).or_else(|| var("GEMINI_API_KEY"));
 
         let mode = match var("DIXIE_MODE") {
             None => TalkMode::Auto,
@@ -134,8 +149,22 @@ impl Config {
 
         Ok(Self {
             api_key,
+            memory: flag("DIXIE_MEMORY", true)?,
+            memory_model: var("DIXIE_MEMORY_MODEL").unwrap_or_else(|| DEFAULT_MEMORY_MODEL.into()),
+            memory_dir: crate::memory::default_dir(&key_file),
+            cache_dir: key_file.parent().map(|p| p.join("cache")).unwrap_or_else(|| "cache".into()),
+            key_file,
+            pair_port: match var("DIXIE_PAIR_PORT") {
+                Some(s) => s.parse().context("DIXIE_PAIR_PORT must be a port number")?,
+                None => 7778,
+            },
             model: var("DIXIE_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
-            voice: var("DIXIE_VOICE"),
+            voice: match var("DIXIE_VOICE") {
+                None => None,
+                Some(s) => crate::voice::parse(&s)
+                    .map_err(|()| anyhow::anyhow!("DIXIE_VOICE: unknown voice `{s}` (Kore, Puck, Zephyr, …)"))?
+                    .map(String::from),
+            },
             language: match var("DIXIE_LANGUAGE") {
                 None => crate::language::Language::Auto,
                 Some(s) => crate::language::Language::parse(&s)
@@ -188,7 +217,13 @@ impl Config {
 #[cfg(test)]
 pub fn test_config() -> Config {
     Config {
-        api_key: "test".into(),
+        api_key: Some("test".into()),
+        key_file: "gemini_key".into(),
+        memory: true,
+        memory_model: DEFAULT_MEMORY_MODEL.into(),
+        memory_dir: "memory".into(),
+        cache_dir: "cache".into(),
+        pair_port: 7778,
         model: DEFAULT_MODEL.into(),
         voice: None,
         language: crate::language::Language::Auto,

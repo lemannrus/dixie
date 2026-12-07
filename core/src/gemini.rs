@@ -48,8 +48,14 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    pub async fn connect(cfg: &Config, mode: TalkMode, resume: Option<&str>, context: &str) -> Result<Self> {
-        let url = format!("{ENDPOINT}?key={}", cfg.api_key);
+    pub async fn connect(
+        cfg: &Config,
+        api_key: &str,
+        mode: TalkMode,
+        resume: Option<&str>,
+        context: &str,
+    ) -> Result<Self> {
+        let url = format!("{ENDPOINT}?key={api_key}");
         let (ws, _) = connect_async(url.as_str())
             .await
             .context("cannot open WebSocket to Gemini Live")?;
@@ -137,6 +143,7 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
 
     let mut declarations = vec![screenshot_declaration()];
     declarations.extend(crate::steam::declarations());
+    declarations.push(crate::gameinfo::declaration());
     let mut tools = vec![json!({ "functionDeclarations": declarations })];
     if cfg.google_search {
         tools.push(json!({ "googleSearch": {} }));
