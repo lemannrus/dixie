@@ -62,7 +62,7 @@ Dixie uses the active browser and defaults to Brave when both are closed. An exp
 
 ## Install
 
-> **On main:** Browser and device controls were added after v0.2.1. [Build from source](#build-from-source) to use them before the next release. Browser control also requires [per-browser setup](brave/README.md).
+> **Dixie v0.3.0** includes [Steam Deck controls](docs/deck-controls.md). For browser control, complete the [Brave or Chrome setup](brave/README.md) after installing the plugin.
 
 Dixie is not in the Decky plugin store, which doesn't accept LLM-based plugins. Install it by URL:
 
@@ -136,10 +136,10 @@ Most of these are also in the panel; the panel's choice wins over `.env`.
 Needs Docker (the core is built for x86_64 SteamOS in a Debian container), Node.js 22 and pnpm.
 
 ```bash
-./deploy/deck/build.sh      # -> dist/Dixie.zip
+./deploy/deck/build.sh      # -> dist/Dixie.zip and dist/Dixie-Brave.zip
 ```
 
-Copy it to the Deck and use **Developer** → **Install Plugin from ZIP**. Tagging `vX.Y.Z` (matching `decky/package.json`) builds the zip in GitHub Actions and attaches it to a release.
+Install `Dixie.zip` on the Deck using **Developer** → **Install Plugin from ZIP**. For Brave, extract `Dixie-Brave.zip` separately and follow the [browser setup guide](brave/README.md). Tagging `vX.Y.Z` (matching `decky/package.json`) builds both archives in GitHub Actions and attaches them to the release with SHA-256 checksums.
 
 The core also runs on macOS / desktop Linux with a browser UI:
 

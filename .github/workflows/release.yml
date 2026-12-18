@@ -30,6 +30,15 @@ jobs:
         with:
           version: 9
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check browser and SteamOS helpers
+        run: |
+          node --check brave/worker.js
+          node --test brave/test.cjs
+          python3 -m compileall -q brave core/src
+          python3 -m unittest discover -s core/tests
       - name: UI
         run: cd ui && npm ci && npm run build
       - name: Decky panel
@@ -58,15 +67,23 @@ jobs:
       - name: Package
         run: |
           ./deploy/deck/package.sh target/release/dixie
-          cd dist && sha256sum Dixie.zip > Dixie.zip.sha256
+          cd dist
+          for archive in Dixie.zip Dixie-Brave.zip; do
+            unzip -tq "$archive"
+            sha256sum "$archive" > "$archive.sha256"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: Dixie
-          path: dist/Dixie.zip*
+          path: |
+            dist/Dixie.zip*
+            dist/Dixie-Brave.zip*
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Dixie.zip dist/Dixie.zip.sha256 --title "Dixie $GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Dixie $GITHUB_REF_NAME" --generate-notes \
+            dist/Dixie.zip dist/Dixie.zip.sha256 dist/Dixie-Brave.zip dist/Dixie-Brave.zip.sha256

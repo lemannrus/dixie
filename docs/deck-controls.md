@@ -1,6 +1,6 @@
 # Voice controls in Steam Deck Game Mode
 
-These commands ship in the SteamOS core on `main`. For a build that includes them, follow the [source build instructions](../README.md#build-from-source). The panel starts the core automatically. No browser extension is required for device controls.
+[Install Dixie v0.3.0 or later](../README.md#install) to use these commands in Game Mode. The panel starts the core automatically. No browser extension is required for device controls.
 
 ## Try a command
 

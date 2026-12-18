@@ -14,4 +14,8 @@ cp "$CORE" "$STAGE/bin/dixie"
 cp -R ui/dist "$STAGE/bin/ui"
 cp -R models/kws-ru "$STAGE/bin/models/"
 (cd "$ROOT/dist" && zip -qr -X Dixie.zip Dixie)
-ls -lh "$ROOT/dist/Dixie.zip"
+# Bundle only the files needed to install Brave. Pairing material stays on the Deck.
+BRAVE_ZIP="$ROOT/dist/Dixie-Brave.zip"
+rm -f "$BRAVE_ZIP"
+zip -q -X "$BRAVE_ZIP" brave/{README.md,install.py,manifest.json,worker.js,actions.js} LICENSE
+ls -lh "$ROOT/dist/Dixie.zip" "$BRAVE_ZIP"

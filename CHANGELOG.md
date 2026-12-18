@@ -2,9 +2,10 @@
 
 All notable changes to Dixie are documented here.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-18
 
 ### Added
+- A separate `Dixie-Brave.zip` with the optional Brave extension, installer and setup guide. Each release archive has a matching SHA-256 file.
 - Voice navigation, tab and media controls, search and on-demand page reading in Brave and Chrome. [Browser setup](brave/README.md) covers Brave pairing and Chrome accessibility.
 - [SteamOS controls](docs/deck-controls.md) for battery, storage, temperature, Wi-Fi and FPS readings, audio, display, performance limits, Bluetooth headphones and sleep.
 - Endurance and video presets with restore per Steam performance profile.

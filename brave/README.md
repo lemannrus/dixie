@@ -1,6 +1,6 @@
 # Voice control for Brave and Google Chrome on Steam Deck
 
-[Install the Dixie core from this checkout](../README.md#build-from-source) and configure the browsers you use. Chrome uses the SteamOS accessibility interface. Brave uses the extension in this directory. The installer and extension are separate from `Dixie.zip`.
+[Install Dixie v0.3.0 or later](https://github.com/lemannrus/dixie#install) and configure the browsers you use. Chrome uses the SteamOS accessibility interface. Brave uses the extension in this directory. The installer and extension are separate from `Dixie.zip`.
 
 ## Which browser opens?
 
@@ -22,7 +22,7 @@ Use the decimal number after `=` in place of `APP_ID` below. A non-Steam shortcu
 
 ## Brave
 
-1. Copy this directory to the Deck. From that directory run `python3 install.py APP_ID` as the Deck user.
+1. Download [Dixie-Brave.zip](https://github.com/lemannrus/dixie/releases/latest/download/Dixie-Brave.zip) and extract it on the Deck, or use the `brave/` directory from the source tree. From the extracted `brave/` directory run `python3 install.py APP_ID` as the Deck user.
 2. In the Brave shortcut’s Steam properties, add the printed `--load-extension=...` argument after `com.brave.Browser` and before any file-forwarding markers. Preserve existing Flatpak arguments.
 3. Fully exit Brave, restart the Dixie core from the panel and relaunch Brave from Steam. Ask “Dixie, open example.org in Brave.” Then ask “What does this page say?”
 
@@ -67,4 +67,4 @@ For security, a web reading result cannot authorize further non-reading tool cal
 
 ## Verification
 
-Run `node --test test.cjs` for URL and behavior tests. Run `python3 smoke.py` on SteamOS with Brave installed for a disposable headless test profile, synthetic site and local authenticated test server. Add `--online` for a Google query that checks for organic results or a manual verification screen. Neither test needs a Gemini key.
+From the source checkout’s `brave/` directory, run `node --test test.cjs` for URL and behavior tests. Run `python3 smoke.py` on SteamOS with Brave installed for a disposable headless test profile, synthetic site and local authenticated test server. Add `--online` for a Google query that checks for organic results or a manual verification screen. Neither test needs a Gemini key.
