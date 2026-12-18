@@ -117,6 +117,8 @@ pub struct Session {
     last_activity: std::time::Instant,
     preroll: VecDeque<i16>,
     turn_done: bool,
+    web_content_received: bool,
+    deck_gate: crate::deck::Gate,
     last_level: f32,
     /// Echo canceller (wake/auto modes); lets "Дикси" interrupt Dixie.
     aec: Option<crate::aec::Aec>,
@@ -198,6 +200,8 @@ impl Session {
             last_activity: std::time::Instant::now(),
             preroll: VecDeque::with_capacity(WAKE_PREROLL + 1600),
             turn_done: true,
+            web_content_received: false,
+            deck_gate: Default::default(),
             last_level: 0.0,
             aec: None,
             aec_failed: false,
@@ -283,10 +287,10 @@ fn is_session_expired(msg: &str) -> bool {
 
 /// Returns Ok(()) when a reconnect is wanted (server goAway or talk-mode change).
     async fn drive(&mut self, live: &mut LiveSession) -> Result<()> {
+        self.deck_gate.clear();
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        // Mic is open all the time only in auto mode; in PTT mode only while held.
-        // Mic open all the time except in PTT mode (only while held).
+        // Wake detection also uses the mic. Push-to-talk opens it only while held.
         self.audio.set_mic(self.mode != TalkMode::PushToTalk);
         self.drain_mic();
         // Commands queued while offline: PTT presses, text and screenshots are
@@ -790,6 +794,7 @@ fn is_session_expired(msg: &str) -> bool {
             }
             UiCommand::Ptt { .. } => tracing::debug!("PTT ignored: DIXIE_MODE=auto"),
             UiCommand::Text { text } => {
+                self.deck_gate.clear();
                 let text = text.trim().to_owned();
                 if text.is_empty() {
                     return Ok(Flow::Continue);
@@ -797,11 +802,13 @@ fn is_session_expired(msg: &str) -> bool {
                 self.audio.clear();
                 self.emit(UiEvent::Transcript { role: Role::User, text: text.clone() });
                 self.emit(UiEvent::TurnEnd);
+                self.web_content_received = false;
                 live.send(gemini::text_turn(&text)).await?;
                 self.turn_done = false;
                 self.set_state(AvatarState::Thinking);
             }
             UiCommand::Screenshot => {
+                self.deck_gate.clear();
                 // Manual: attach to context without starting a turn.
                 let prev = self.state;
                 self.set_state(AvatarState::Looking);
@@ -831,28 +838,39 @@ fn is_session_expired(msg: &str) -> bool {
                 if self.drop_reply {
                     return Ok(Flow::Continue);
                 }
+                self.deck_gate.audio_out();
                 self.audio.play(&pcm, rate); // queued (muted) while the user holds PTT
                 if !self.ptt_down && self.release_at.is_none() {
                     self.set_state(AvatarState::Speaking);
                 }
             }
             ServerEvent::InputTranscript(text) => {
+                self.deck_gate.input(&text, self.audio.recently_played(250));
+                if !text.trim().is_empty() {
+                    self.web_content_received = false;
+                }
                 self.touch();
                 self.emit(UiEvent::Transcript { role: Role::User, text });
                 if self.state == AvatarState::Idle {
                     self.set_state(AvatarState::Listening);
                 }
             }
-            ServerEvent::OutputTranscript(text) | ServerEvent::Text(text) => {
+            ServerEvent::OutputTranscript(text) => {
+                self.deck_gate.output_transcript(&text);
+                self.emit(UiEvent::Transcript { role: Role::Dixie, text });
+            }
+            ServerEvent::Text(text) => {
                 self.emit(UiEvent::Transcript { role: Role::Dixie, text });
             }
             ServerEvent::Interrupted => {
+                self.deck_gate.clear();
                 self.generating = false;
                 self.drop_reply = false;
                 self.audio.clear();
                 self.set_state(AvatarState::Listening);
             }
             ServerEvent::TurnComplete => {
+                self.deck_gate.turn_end();
                 self.generating = false;
                 self.drop_reply = false;
                 self.turn_done = true;
@@ -868,7 +886,10 @@ fn is_session_expired(msg: &str) -> bool {
                     self.on_tool_call(live, call).await?;
                 }
             }
-            ServerEvent::ToolCallCancellation(ids) => tracing::debug!("tool calls cancelled: {ids:?}"),
+            ServerEvent::ToolCallCancellation(ids) => {
+                self.deck_gate.clear();
+                tracing::debug!("tool calls cancelled: {ids:?}");
+            }
             ServerEvent::GoAway(left) => {
                 tracing::info!("server goAway (time left {left}), reconnecting");
                 return Ok(Flow::Reconnect);
@@ -879,7 +900,36 @@ fn is_session_expired(msg: &str) -> bool {
     }
 
     async fn on_tool_call(&mut self, live: &mut LiveSession, call: FunctionCall) -> Result<()> {
-        tracing::info!("tool call {} {}", call.name, call.args);
+        tracing::info!("tool call {}", call.name);
+        // A page cannot authorize further actions. Only a new user command can.
+        let reading = call.name == crate::brave::TOOL && crate::brave::returns_content(&call.args);
+        if self.web_content_received && !reading {
+            let response = json!({"error":"Stop here and answer. Further actions need a new user request."});
+            return live.send(gemini::tool_response(&call.id, &call.name, response)).await;
+        }
+        if call.name == crate::deck::TOOL {
+            self.set_state(AvatarState::Thinking);
+            let result = self.deck_gate.call(call.args).await;
+            tracing::info!(
+                "deck tool: error={}, awaiting_voice={}",
+                result.get("error").is_some(),
+                result.get("awaiting_voice").is_some()
+            );
+            live.send(gemini::tool_response(&call.id, &call.name, result)).await?;
+            self.turn_done = false;
+            return Ok(());
+        }
+        self.deck_gate.clear();
+        if call.name == crate::brave::TOOL {
+            self.set_state(AvatarState::Thinking);
+            let result = crate::brave::call(call.args).await;
+            if reading && result.get("error").is_none() {
+                self.web_content_received = true;
+            }
+            live.send(gemini::tool_response(&call.id, &call.name, result)).await?;
+            self.turn_done = false;
+            return Ok(());
+        }
         if steam::is_tool(&call.name) {
             self.set_state(AvatarState::Thinking);
             let (name, args) = (call.name.clone(), call.args.clone());
@@ -1036,6 +1086,8 @@ fn is_session_expired(msg: &str) -> bool {
         if self.memory_on {
             context += &memory::prompt(self.memory.load(MemoryKey::from_appid(game.map(|g| g.appid))).as_ref());
         }
+        if crate::brave::enabled() { context += crate::brave::PROMPT; }
+        if crate::deck::enabled() { context += crate::deck::PROMPT; }
         context
     }
 

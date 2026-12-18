@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Dixie • Brave",
+  "version": "1.0.0",
+  "description": "Voice navigation and on-demand page reading for Dixie on Steam Deck.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyd7dn0oe2G2ZCOIc0CFaFosoKP3qLMhYbnmuyCKsCxlh5KrSHOVYkZ6yoXRR5RuX8qIsUebSeCPsFfXZ4x2B8uonsT07fZ+Qmjs7ipIaBrPAO4SCCeJSnCmVMFll47uDPMY57HL6M2BvIcPQ9ihPjZnVGmnaq0jurcF2AGs4j9pv89SfkAl9Be27KUpKFedWH2PIbm4S9+KMqHb+Qmnxf0usSzK10gGa3k6tpcp2kyEu0Tn7lCYuvNqpgL5HwmHiC45hFhQd9HMLjIMVj7KYzotBrkdThpn4L2CaYtNHVAOhieU20WLg1aEbZ7ZfBq8aIzXnqxcRn8f7AMa8dmHaoQIDAQAB",
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' ws://127.0.0.1:7777"
+  }
+}

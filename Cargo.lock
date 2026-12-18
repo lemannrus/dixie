@@ -504,6 +504,7 @@ dependencies = [
  "image",
  "libc",
  "qrcode",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

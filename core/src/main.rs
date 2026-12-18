@@ -1,4 +1,6 @@
 mod aec;
+mod brave;
+mod deck;
 mod avatars;
 mod apikey;
 mod audio;

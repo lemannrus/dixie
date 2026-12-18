@@ -145,6 +145,12 @@ pub fn setup_message(cfg: &Config, mode: TalkMode, resume: Option<&str>, context
     let mut declarations = vec![screenshot_declaration()];
     declarations.extend(crate::steam::declarations());
     declarations.push(crate::gameinfo::declaration());
+    if crate::brave::enabled() {
+        declarations.push(crate::brave::declaration());
+    }
+    if crate::deck::enabled() {
+        declarations.push(crate::deck::declaration());
+    }
     let mut tools = vec![json!({ "functionDeclarations": declarations })];
     if cfg.google_search {
         tools.push(json!({ "googleSearch": {} }));

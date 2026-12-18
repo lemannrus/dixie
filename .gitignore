@@ -7,3 +7,19 @@ ui/dist/
 decky/dist/
 decky/src/shared/
 /models
+
+# Local tools and Python helpers
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.venv/
+
+# Per-device configuration and pairing material
+.env.*
+!.env.example
+brave.json
+pair.json
+chrome-appid
+gemini_key
+before-profile-*.json

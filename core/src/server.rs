@@ -91,6 +91,11 @@ pub async fn serve(addr: SocketAddr, ui_dir: PathBuf, hub: Hub) -> Result<()> {
         .fallback_service(ServeDir::new(&ui_dir).not_found_service(index))
         .with_state(hub);
 
+    let app = if addr.ip().is_loopback() && crate::brave::brave_enabled() {
+        app.route("/brave", get(crate::brave::handler))
+    } else {
+        app
+    };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("cannot bind {addr}"))?;

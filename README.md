@@ -16,6 +16,8 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - **Talks, not types.** Native speech both ways through Gemini Live, no separate speech-to-text or text-to-speech.
 - **Sees your screen.** "Dixie, I'm stuck, where do I go?" She takes a screenshot herself and looks.
 - **Knows your game.** The running game, your playtime and achievements (unlocked, locked and how rare they are). Hidden achievements you haven't unlocked are never sent, so no spoilers.
+- **[Steam Deck controls](docs/deck-controls.md)** in Game Mode. Check battery life and temperatures, change brightness or volume, and set performance limits by voice.
+- **[Brave and Chrome voice control](brave/README.md)** (optional). Open sites, browse results, switch tabs and ask for an article summary. Reading a page sends its extracted text to Gemini Live.
 - **Searches for you.** Google Search for walkthroughs, Steam store search with prices, discounts and Deck compatibility, "find games like Silent Hill that run on the Deck".
 - **Launches games.** "Dixie, launch Hades."
 - **Remembers.** After a conversation she writes a short note per game (where you are, what you're stuck on) and picks it up next time. Stored locally; can be turned off or wiped in the panel.
@@ -36,6 +38,20 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - *"What's on sale right now similar to Hollow Knight?"* — checks store tags, reviews and current discounts, and can open the store page on your Deck.
 - *"How many hours do I have in Path of Exile 2?"* — reads your playtime from Steam.
 
+**On the Deck**
+- *“How much battery time do I have left?”*
+- *“Set brightness to 40 percent.”*
+- *“I want to play longer.”* Apply the endurance preset. *“Restore my previous settings.”* Restore the saved values for the active Steam profile.
+- *“Limit this game to 40 FPS.”* Then *“How many FPS am I getting?”*
+
+Shutdown, restart and Wi-Fi off require the spoken Russian reply **«Да, подтверждаю»** after Dixie asks. Sleep takes effect immediately. See [commands, presets and confirmation](docs/deck-controls.md).
+
+**In the browser**
+- *“Open example.org in Chrome.”* Then *“Summarize this page.”*
+- *“Show me Google results for Steam Deck OLED.”* Then *“Open the first link.”*
+
+Dixie uses the active browser and defaults to Brave when both are closed. An explicit browser name takes precedence. Follow the [browser setup guide](brave/README.md) for each shortcut.
+
 ## Requirements
 
 - Steam Deck (or another SteamOS / Linux PC with gamescope) with [Decky Loader](https://decky.xyz)
@@ -45,6 +61,8 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 **Languages:** the panel automatically follows Steam's UI language (English, Ukrainian, Simplified Chinese, Spanish, German, Japanese; defaults to English). Dixie answers in the language you speak, or one you pick: English, Ukrainian, German, Spanish, French, Polish, Russian. The "Dixie" wake word is detected by a speech model, so say it as "DIK-see"; push-to-talk works the same in any language.
 
 ## Install
+
+> **On main:** Browser and device controls were added after v0.2.1. [Build from source](#build-from-source) to use them before the next release. Browser control also requires [per-browser setup](brave/README.md).
 
 Dixie is not in the Decky plugin store, which doesn't accept LLM-based plugins. Install it by URL:
 
@@ -68,17 +86,18 @@ The plugin runs Dixie's core (`bin/dixie`) in the background while Decky is load
 
 ## Privacy
 
-- While Dixie listens, your microphone audio goes to Google's Gemini API under your key. In voice mode the wake word is detected **on the Deck, offline**; nothing leaves the Deck until she hears "Dixie". In "always listening" mode the microphone streams continuously
+- While Dixie listens, your microphone audio goes to Google's Gemini API under your key. In voice mode the wake word is detected **on the Deck, offline**; microphone streaming starts on activation and includes a short audio buffer. In "always listening" mode the microphone streams continuously
 - Screenshots are taken only when she decides she needs to look (or you press the button), and go to the same Gemini session
 - The key is stored in `~/.config/dixie/gemini_key` (permissions 0600) and only shown back as `…abcd`
 - Game notes are in `~/.config/dixie/memory/`, Steam store data is cached in `~/.config/dixie/cache/`
-- The core listens on `127.0.0.1:7777` and only accepts the Decky panel and its own page. The phone page (port `7778`) opens on your network only while the QR code is shown, with a one-time random link, and closes after 10 minutes. The key travels over your home Wi-Fi unencrypted, so on public Wi-Fi type it on the Deck instead
+- Browser requests can send page text, link labels and tab titles to Gemini Live. Signed-in pages can contain private information. Device queries can send readings such as battery status and the current Wi-Fi name. Spoken answers can appear in history and game notes.
+- The core listens on `127.0.0.1:7777`. The optional Brave extension uses a separate authenticated path at `/brave`. The phone page (port `7778`) opens on your network only while the QR code is shown, with a one-time random link, and closes after 10 minutes. The key travels over your home Wi-Fi unencrypted, so on public Wi-Fi type it on the Deck instead
 
 ## Files and settings
 
 - Core log: `~/homebrew/logs/Dixie/dixie.log`. If the core doesn't start, the panel shows why, the last log lines and a restart button
 - Advanced settings: `DIXIE_*` variables (below) go into `~/homebrew/settings/Dixie/.env`; restart the core from the panel afterwards
-- Uninstalling the plugin keeps `~/.config/dixie/` (key, notes, cache)
+- Uninstalling the plugin keeps `~/.config/dixie/` (key, notes, cache, browser configuration and preset snapshots). [Remove browser integration separately](brave/README.md#disable-browser-control)
 
 Most of these are also in the panel; the panel's choice wins over `.env`.
 
@@ -142,7 +161,7 @@ decky/main.py starts the core               mic, speakers, wake word, screenshot
 
 The core does the work; the panel shows state and settings.
 
-- **Gemini Live:** native audio both ways, Google Search grounding, tool calls (screenshot, Steam search and launch, achievements). Long sessions use sliding-window compression and session resumption, reconnecting on `goAway`
+- **Gemini Live:** native audio both ways, Google Search grounding, tool calls (screenshot, Steam search and launch, achievements, browser and device controls). Long sessions use sliding-window compression and session resumption, reconnecting on `goAway`
 - **Push-to-talk** is read straight from the controller (`/dev/hidraw*`, Valve 28de:1205; L4/R4/L5/R5 are bits 41/42/15/16). Steam passes controller events to its UI only while it has focus, so a plugin can't catch the button in-game
 - **Microphone:** `pw-record` from the default source (with Valve's noise suppression) and a 100 ms buffer: about 10% of one core for PipeWire, and in push-to-talk mode only while the button is held
 - **Wake word:** offline, no training: sherpa-onnx keyword spotting on the Russian streaming model `streaming-zipformer-small-ru-vosk-int8` (28 MB). It fires 0.2–0.5 s after the word, so the core sends Gemini only the last 0.5 s before the trigger: "Dixie, where am I?" said in one breath keeps its start, and Gemini never hears the name itself. Costs 5–9% of one core plus PipeWire
@@ -166,6 +185,11 @@ core/src/
   game.rs        which game is running, spoiler level
   gameinfo.rs    playtime, achievements, store details
   steam.rs       launching games, store search, store pages
+  brave.rs       browser selection, Brave pairing and Chrome dispatch
+  chrome.py      embedded Google Chrome accessibility adapter
+  deck.rs        SteamOS tools and spoken confirmation
+  deck.py        embedded SteamOS controls and sensor readings
+brave/           optional Brave extension, installer and browser guide
   memory.rs      per-game notes from conversations
   apikey.rs      Gemini key: 0600 file, checks, …abcd hint
   pairing.rs     key entry from a phone (QR, one-time page)

@@ -576,7 +576,7 @@ fn tokens(s: &str) -> Vec<String> {
 }
 
 /// Hand a `steam://` URL to the running Steam client.
-fn open_steam_url(url: &str) -> Result<()> {
+pub(crate) fn open_steam_url(url: &str) -> Result<()> {
     let program = if cfg!(target_os = "macos") { "open" } else { "steam" };
     let mut child = std::process::Command::new(program)
         .arg(url)
