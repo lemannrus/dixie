@@ -8,7 +8,7 @@ All notable changes to Dixie are documented here.
 - Voice navigation, tab and media controls, search and on-demand page reading in Brave and Chrome. [Browser setup](brave/README.md) covers Brave pairing and Chrome accessibility.
 - [SteamOS controls](docs/deck-controls.md) for battery, storage, temperature, Wi-Fi and FPS readings, audio, display, performance limits, Bluetooth headphones and sleep.
 - Endurance and video presets with restore per Steam performance profile.
-- Separate spoken confirmation in Russian for shutdown, reboot and Wi-Fi off. The request survives a separate Gemini tool turn or introductory speech before the actual question.
+- Separate spoken confirmation for shutdown, reboot and Wi-Fi off in English, Ukrainian, German, Spanish, French, Polish and Russian. Auto detects the conversation language per request and a fixed reply language overrides it. The request survives a separate Gemini tool turn or introductory speech before the actual question.
 
 ### Changed
 - Core logs omit tool arguments. A browser reading result blocks subsequent non-reading actions until new user input.

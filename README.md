@@ -44,7 +44,7 @@ Hold a back button or say "Dixie", ask out loud, and she answers out loud, while
 - *“I want to play longer.”* Apply the endurance preset. *“Restore my previous settings.”* Restore the saved values for the active Steam profile.
 - *“Limit this game to 40 FPS.”* Then *“How many FPS am I getting?”*
 
-Shutdown, restart and Wi-Fi off require the spoken Russian reply **«Да, подтверждаю»** after Dixie asks. Sleep takes effect immediately. See [commands, presets and confirmation](docs/deck-controls.md).
+For shutdown, restart and Wi-Fi off, wait for Dixie’s question and reply in the same language. For example, say **“Yes, I confirm”** in English or **«Да, подтверждаю»** in Russian. With **Auto**, Dixie detects the language on each request. A fixed reply language takes precedence. Sleep takes effect immediately. See [all seven confirmation phrases](docs/deck-controls.md#shutdown-restart-and-wi-fi-off).
 
 **In the browser**
 - *“Open example.org in Chrome.”* Then *“Summarize this page.”*

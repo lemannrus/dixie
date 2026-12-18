@@ -628,6 +628,7 @@ fn is_session_expired(msg: &str) -> bool {
             UiCommand::SetLanguage { language } => match Language::parse(&language) {
                 Some(l) if l != self.language => {
                     tracing::info!("language -> {}", l.as_str());
+                    self.deck_gate.clear();
                     self.language = l;
                     self.language_tx.send_replace(l);
                     self.emit(UiEvent::Language { language: l.as_str().into() });
@@ -909,7 +910,7 @@ fn is_session_expired(msg: &str) -> bool {
         }
         if call.name == crate::deck::TOOL {
             self.set_state(AvatarState::Thinking);
-            let result = self.deck_gate.call(call.args).await;
+            let result = self.deck_gate.call(call.args, self.language).await;
             tracing::info!(
                 "deck tool: error={}, awaiting_voice={}",
                 result.get("error").is_some(),

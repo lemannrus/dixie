@@ -1,4 +1,5 @@
 //! Steam Deck voice controls. Only input audio transcription can complete a challenge.
+use crate::language::Language;
 use serde_json::{json, Value};
 use std::{
     process::{Command, Stdio},
@@ -14,12 +15,13 @@ draw. Estimates depend on current load. For 'как себя чувствует 
 подольше' requests endurance, 'я смотрю YouTube' as a profile request means video, not opening \
 the browser. Apply profiles only when requested. Explain changes and restore. Sleep requires a \
 direct request. Shutdown, reboot and turning off Wi-Fi ALWAYS need a separate voice turn. For a \
-new request, FIRST call control_deck with shutdown, reboot or wifi_off silently, BEFORE \
-speaking. Never ask for confirmation on your own. Wait for the tool result, then ask the \
-returned Russian question verbatim once and stop. Do not say the answer yourself or ask for \
-codes. Only if the next separate spoken reply is «да, подтверждаю», call control_deck with \
-action confirm and no other arguments. Never infer approval. On refusal call cancel. Do not \
-repeat failed actions automatically.";
+new request, FIRST silently call control_deck with shutdown, reboot or wifi_off and language \
+(the language of the user's current request, using the conversation if ambiguous). Never use \
+the game, site or UI language as a hint. If unsupported or unclear, ask the user to specify a \
+supported language. Wait for the tool result. Speak only the returned question verbatim once \
+in its given language and stop. Never read the expected reply aloud. Only for the next separate \
+spoken reply matching expected_reply, call control_deck with action confirm and no other arguments. \
+Never infer approval. On refusal call cancel. Do not repeat failed actions automatically.";
 const ACTIONS: &[&str] = &[
     "status",
     "battery",
@@ -57,6 +59,8 @@ pub fn declaration() -> Value {
     json!({"name":TOOL,"description":"Read or adjust this Steam Deck. status for health, battery includes time and watts, temperature CPU/GPU, storage free space, wifi current network, fps measured, performance current limits. brightness/volume without parameters read, value sets %, delta adjusts by signed points (default +/-10 for louder, quieter, brighter, dimmer). fps_limit and tdp_limit require value. headphones connects paired Bluetooth audio. endurance caps brightness at 35%, FPS at 40 and TDP at 8W. video caps brightness at 45%, sets 60 FPS and 8W. restore reverts the active Steam profile. wifi_off disables Wi-Fi on Deck only. shutdown/reboot/wifi_off start a challenge only.",
         "parameters":{"type":"OBJECT","properties":{
             "action":{"type":"STRING","enum":ACTIONS},
+            "language":{"type":"STRING","enum":["en","uk","de","es","fr","pl","ru"],
+                "description":"Required only for shutdown, reboot and wifi_off. Detect the user's current spoken language for each request. Omit for confirm and cancel."},
             "value":{"type":"INTEGER","description":"Absolute percentage, target FPS or watts (3-15)."},
             "delta":{"type":"INTEGER","description":"Signed number of percentage points, never with value."},
             "device":{"type":"STRING","description":"Optional paired headphone name as requested."}
@@ -65,7 +69,82 @@ pub fn declaration() -> Value {
 
 const TTL: Duration = Duration::from_secs(35);
 
+// Gemini identifies the conversation language. All questions and accepted words
+// are fixed locally and remain bound to the pending action until it is consumed.
+struct Phrases {
+    answer: &'static str,
+    shutdown: &'static str,
+    reboot: &'static str,
+    wifi_off: &'static str,
+    offline: &'static str,
+}
+
+fn phrases(language: Language) -> Option<Phrases> {
+    Some(match language {
+        Language::Auto => return None,
+        Language::En => Phrases {
+            answer: "Yes, I confirm",
+            shutdown: "Shut down the Steam Deck?",
+            reboot: "Restart the Steam Deck?",
+            wifi_off: "Turn off Wi-Fi?",
+            offline: "I won't be able to respond without internet access.",
+        },
+        Language::Uk => Phrases {
+            answer: "Так, підтверджую",
+            shutdown: "Вимкнути консоль?",
+            reboot: "Перезавантажити консоль?",
+            wifi_off: "Вимкнути Wi-Fi?",
+            offline: "Без інтернету я не зможу відповідати.",
+        },
+        Language::De => Phrases {
+            answer: "Ja, ich bestätige",
+            shutdown: "Das Steam Deck ausschalten?",
+            reboot: "Das Steam Deck neu starten?",
+            wifi_off: "WLAN ausschalten?",
+            offline: "Ohne Internet kann ich nicht antworten.",
+        },
+        Language::Es => Phrases {
+            answer: "Sí, confirmo",
+            shutdown: "¿Apagar la consola?",
+            reboot: "¿Reiniciar la consola?",
+            wifi_off: "¿Desactivar el wifi?",
+            offline: "Sin internet no podré responder.",
+        },
+        Language::Fr => Phrases {
+            answer: "Oui, je confirme",
+            shutdown: "Éteindre la console ?",
+            reboot: "Redémarrer la console ?",
+            wifi_off: "Désactiver le Wi-Fi ?",
+            offline: "Sans connexion Internet, je ne pourrai pas répondre.",
+        },
+        Language::Pl => Phrases {
+            answer: "Tak, potwierdzam",
+            shutdown: "Wyłączyć konsolę?",
+            reboot: "Uruchomić ponownie konsolę?",
+            wifi_off: "Wyłączyć Wi-Fi?",
+            offline: "Bez internetu nie będę w stanie odpowiadać.",
+        },
+        Language::Ru => Phrases {
+            answer: "Да, подтверждаю",
+            shutdown: "Выключить деку?",
+            reboot: "Перезагрузить деку?",
+            wifi_off: "Отключить Wi-Fi на деке?",
+            offline: "Без интернета я не смогу отвечать.",
+        },
+    })
+}
+
+fn confirmation_language(setting: Language, args: &Value) -> Option<Language> {
+    if setting != Language::Auto {
+        return Some(setting);
+    }
+    Language::parse(args["language"].as_str()?).filter(|l| *l != Language::Auto)
+}
+
 struct Challenge {
+    language: Language,
+    question: String,
+    answer: &'static str,
     command: &'static str,
     prompt: String,
     created: Instant,
@@ -82,6 +161,13 @@ fn normalize(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .filter(|c| c.is_alphanumeric())
+        // Transcribers can omit accents or emit combining marks.
+        .map(|c| match c {
+            'í' => 'i',
+            'ä' => 'a',
+            'é' => 'e',
+            _ => c,
+        })
         .collect()
 }
 
@@ -108,17 +194,10 @@ impl Gate {
         if let Some(p) = self.0.as_mut() {
             // A generic yes must only follow a spoken question about this action.
             let prompt = normalize(&p.prompt).replace("вайфай", "wifi");
-            let named = match p.command {
-                "confirmed_shutdown" => {
-                    prompt.contains("выключитьдеку") || prompt.contains("выключитьsteamdeck")
-                }
-                "confirmed_reboot" => {
-                    prompt.contains("перезагрузитьдеку")
-                        || prompt.contains("перезагрузитьsteamdeck")
-                }
-                "confirmed_wifi_off" => prompt.contains("отключитьwifi"),
-                _ => false,
-            };
+            let named = prompt == normalize(&p.question)
+                || (p.language == Language::Ru
+                    && p.question.contains("деку")
+                    && prompt == normalize(&p.question.replace("деку", "Steam Deck")));
             // Gemini Live can end the tool turn silently or finish a spoken
             // preamble before sending the actual question in a separate turn.
             // Wait across that boundary once. An early reply still cancels.
@@ -131,7 +210,7 @@ impl Gate {
             if p.ready
                 || !p.heard_prompt
                 || !named
-                || prompt.contains("даподтверждаю")
+                || prompt.contains(&normalize(p.answer))
                 || p.created.elapsed() > TTL
             {
                 tracing::info!(
@@ -142,7 +221,10 @@ impl Gate {
                 );
                 self.clear();
             } else {
-                tracing::info!("Deck confirmation awaiting a spoken reply");
+                tracing::info!(
+                    "Deck confirmation awaiting a spoken reply ({})",
+                    p.language.as_str()
+                );
                 p.ready = true;
             }
         }
@@ -166,7 +248,7 @@ impl Gate {
         }
     }
 
-    fn route(&mut self, args: Value) -> Result<Value, Value> {
+    fn route(&mut self, args: Value, setting: Language) -> Result<Value, Value> {
         // Any new tool consumes the previous attempt, even a malformed confirmation.
         let pending = self.0.take();
         let action = args["action"].as_str().unwrap_or_default();
@@ -181,12 +263,13 @@ impl Gate {
                 let words = normalize(&p.spoken);
                 let words = words
                     .strip_prefix("дикси")
+                    .or_else(|| words.strip_prefix("діксі"))
                     .or_else(|| words.strip_prefix("dixie"))
                     .unwrap_or(&words);
                 if args.as_object().is_some_and(|a| a.len() == 1)
                     && p.ready
                     && p.created.elapsed() <= TTL
-                    && words == "даподтверждаю"
+                    && words == normalize(p.answer)
                 {
                     return Ok(json!({"action":p.command}));
                 }
@@ -196,16 +279,28 @@ impl Gate {
                 json!({"error":"Voice confirmation missing, expired or incorrect. Action cancelled. Do not retry."}),
             );
         }
+        if !matches!(action, "shutdown" | "reboot" | "wifi_off") {
+            return Ok(args);
+        }
+        let language = confirmation_language(setting, &args).ok_or_else(|| {
+            json!({"error":"Specify the conversation language for this request before asking for confirmation. No action authorized."})
+        })?;
+        let words = phrases(language).expect("confirmation language is concrete");
         let (command, question) = match action {
-            "shutdown" => ("confirmed_shutdown", "Выключить деку?"),
-            "reboot" => ("confirmed_reboot", "Перезагрузить деку?"),
-            "wifi_off" => (
-                "confirmed_wifi_off",
-                "Без интернета я не смогу отвечать. Отключить Wi-Fi на деке?",
-            ),
-            _ => return Ok(args),
+            "shutdown" => ("confirmed_shutdown", words.shutdown),
+            "reboot" => ("confirmed_reboot", words.reboot),
+            "wifi_off" => ("confirmed_wifi_off", words.wifi_off),
+            _ => unreachable!(),
+        };
+        let say = if action == "wifi_off" {
+            format!("{} {question}", words.offline)
+        } else {
+            question.to_owned()
         };
         self.0 = Some(Challenge {
+            language,
+            question: say.clone(),
+            answer: words.answer,
             command,
             prompt: String::new(),
             created: Instant::now(),
@@ -214,15 +309,18 @@ impl Gate {
             ready: false,
             spoken: String::new(),
         });
-        Err(json!({"awaiting_voice":true, "say_in_russian":question,
-            "instruction":"Say only say_in_russian verbatim. Wait for a separate spoken answer. Then use confirm or cancel."}))
+        Err(json!({
+            "awaiting_voice": true, "language": language.as_str(), "question": say,
+            "expected_reply": words.answer,
+            "instruction":"Say only question verbatim, including the warning if present. Never speak expected_reply. Wait for a separate spoken answer, then call confirm or cancel with only action."
+        }))
     }
 
-    pub async fn call(&mut self, args: Value) -> Value {
+    pub async fn call(&mut self, args: Value, setting: Language) -> Value {
         if !enabled() {
             return json!({"error":"SteamOS only"});
         }
-        let request = match self.route(args) {
+        let request = match self.route(args, setting) {
             Ok(r) => r,
             Err(reply) => return reply,
         };
@@ -261,30 +359,28 @@ mod tests {
     fn start(action: &str) -> Gate {
         let mut g = Gate::default();
         let reply = g
-            .route(json!({"action":action,"confirmed":true}))
+            .route(json!({"action":action,"confirmed":true}), Language::Ru)
             .unwrap_err();
         assert_eq!(reply["awaiting_voice"], true);
-        let question = reply["say_in_russian"].as_str().unwrap();
+        let question = reply["question"].as_str().unwrap();
         assert!(!question.contains("код") && !question.contains("подтверждаю"));
         g.output_transcript(question);
         g
     }
     fn confirm(g: &mut Gate) -> Result<Value, Value> {
-        g.route(json!({"action":"confirm"}))
+        g.route(json!({"action":"confirm"}), Language::Ru)
     }
     #[test]
     fn silent_tool_turn_then_question_then_spoken_reply() {
         for action in ["reboot", "shutdown", "wifi_off"] {
             let mut gate = Gate::default();
-            let reply = gate.route(json!({"action":action})).unwrap_err();
+            let reply = gate
+                .route(json!({"action":action}), Language::Ru)
+                .unwrap_err();
             gate.turn_end();
             assert!(!gate.0.as_ref().unwrap().ready);
             gate.audio_out();
-            for fragment in reply["say_in_russian"]
-                .as_str()
-                .unwrap()
-                .split_inclusive(' ')
-            {
+            for fragment in reply["question"].as_str().unwrap().split_inclusive(' ') {
                 gate.output_transcript(fragment);
             }
             gate.turn_end();
@@ -299,7 +395,7 @@ mod tests {
     #[test]
     fn preamble_and_question_are_separate_turns() {
         let mut gate = Gate::default();
-        let _ = gate.route(json!({"action":"reboot"}));
+        let _ = gate.route(json!({"action":"reboot"}), Language::Ru);
         gate.audio_out();
         gate.output_transcript(" подтверждения. Действительно перезагрузить?");
         gate.turn_end();
@@ -313,7 +409,7 @@ mod tests {
     #[test]
     fn silent_tool_turn_never_authorizes_a_reply_by_itself() {
         let mut gate = Gate::default();
-        let _ = gate.route(json!({"action":"shutdown"}));
+        let _ = gate.route(json!({"action":"shutdown"}), Language::Ru);
         gate.turn_end();
         gate.input("Да, подтверждаю.", false);
         assert!(confirm(&mut gate).is_err());
@@ -360,6 +456,7 @@ mod tests {
         for prompt in [
             "",
             "Выключить деку?",
+            "Не перезагрузить деку?",
             "Перезагрузить деку? Скажи да, подтверждаю",
         ] {
             let mut g = start("reboot");
@@ -388,14 +485,16 @@ mod tests {
                 5 => g.0.as_mut().unwrap().created -= TTL + Duration::from_secs(1),
                 6 => g.clear(),
                 7 => {
-                    let _ = g.route(json!({"action":"cancel"}));
+                    let _ = g.route(json!({"action":"cancel"}), Language::Ru);
                 }
                 8 => g.turn_end(),
                 9 => {
-                    let _ = g.route(json!({"action":"shutdown"}));
+                    let _ = g.route(json!({"action":"shutdown"}), Language::Ru);
                 }
                 10 => {
-                    assert!(g.route(json!({"action":"confirm","text":phrase})).is_err());
+                    assert!(g
+                        .route(json!({"action":"confirm","text":phrase}), Language::Ru)
+                        .is_err());
                 }
                 _ => {}
             }
@@ -414,7 +513,127 @@ mod tests {
             "shell",
             "",
         ] {
-            assert!(Gate::default().route(json!({"action":name})).is_err());
+            assert!(Gate::default()
+                .route(json!({"action":name}), Language::Ru)
+                .is_err());
+        }
+    }
+    const REPLIES: [(Language, &str, &str); 7] = [
+        (Language::En, "Yes, I confirm.", "yes"),
+        (Language::Uk, "Так, підтверджую.", "так"),
+        (Language::De, "Ja, ich bestätige.", "ja"),
+        (Language::Es, "Sí, confirmo.", "sí"),
+        (Language::Fr, "Oui, je confirme.", "oui"),
+        (Language::Pl, "Tak, potwierdzam.", "tak"),
+        (Language::Ru, "Да, подтверждаю.", "да"),
+    ];
+
+    fn ask(g: &mut Gate, action: &str, language: Language) -> Value {
+        let result = g
+            .route(
+                json!({"action":action,"language":language.as_str()}),
+                Language::Auto,
+            )
+            .unwrap_err();
+        assert_eq!(result["language"], language.as_str());
+        assert_eq!(result["awaiting_voice"], true);
+        g.turn_end(); // Gemini's separate tool turn
+        g.audio_out();
+        for part in result["question"].as_str().unwrap().split_inclusive(' ') {
+            g.output_transcript(part);
+        }
+        g.turn_end();
+        result
+    }
+
+    #[test]
+    fn auto_selects_each_request_and_checks_all_power_actions() {
+        let mut g = Gate::default();
+        for (lang, reply, _) in REPLIES {
+            for action in ["shutdown", "reboot", "wifi_off"] {
+                let response = ask(&mut g, action, lang);
+                let question = response["question"].as_str().unwrap();
+                assert_eq!(
+                    question.contains(phrases(lang).unwrap().offline),
+                    action == "wifi_off"
+                );
+                assert!(!normalize(question).contains(&normalize(reply)));
+                for part in reply.to_uppercase().split_inclusive(' ') {
+                    g.input(part, false);
+                }
+                let req = g
+                    .route(json!({"action":"confirm"}), Language::Auto)
+                    .unwrap();
+                assert_eq!(req, json!({"action":format!("confirmed_{action}")}));
+                assert!(confirm(&mut g).is_err());
+            }
+        }
+    }
+    #[test]
+    fn rejects_foreign_short_or_replayed_reply_for_every_language() {
+        for (language, answer, yes) in REPLIES {
+            let mut g = Gate::default();
+            for wrong in REPLIES
+                .iter()
+                .filter(|(l, _, _)| *l != language)
+                .map(|(_, r, _)| *r)
+                .chain([yes, ""])
+            {
+                ask(&mut g, "shutdown", language);
+                g.input(wrong, false);
+                assert!(confirm(&mut g).is_err());
+            }
+            ask(&mut g, "wifi_off", language);
+            g.input(answer, true);
+            assert!(confirm(&mut g).is_err());
+            ask(&mut g, "reboot", language);
+            g.input(answer, false);
+            assert!(g.route(json!({"action":"cancel"}), Language::Auto).is_err());
+            assert!(confirm(&mut g).is_err());
+        }
+    }
+    #[test]
+    fn explicit_reply_setting_wins_and_auto_requires_a_known_language() {
+        for language in ["auto", "xx", ""] {
+            let mut g = Gate::default();
+            assert!(g
+                .route(
+                    json!({"action":"shutdown","language":language}),
+                    Language::Auto
+                )
+                .unwrap_err()
+                .get("error")
+                .is_some());
+            assert!(g.0.is_none());
+        }
+        let mut g = Gate::default();
+        let query = json!({"action":"reboot","language":"en-US"});
+        assert_eq!(
+            g.route(query.clone(), Language::Fr).unwrap_err()["language"],
+            "fr"
+        );
+        assert_eq!(
+            g.route(query, Language::Auto).unwrap_err()["language"],
+            "en"
+        );
+        assert!(g
+            .route(json!({"action":"shutdown"}), Language::Auto)
+            .unwrap_err()
+            .get("error")
+            .is_some());
+        assert!(g.0.is_none());
+    }
+    #[test]
+    fn model_cannot_retarget_confirmation_or_supply_the_phrase() {
+        for extra in [
+            json!({"action":"confirm","language":"pl"}),
+            json!({"action":"confirm","text":"Yes, I confirm"}),
+        ] {
+            let mut g = Gate::default();
+            ask(&mut g, "reboot", Language::En);
+            g.input("Yes, I confirm", false);
+            assert!(g.route(extra, Language::Auto).is_err());
+            assert!(confirm(&mut g).is_err());
         }
     }
 }

@@ -36,7 +36,19 @@ Say **“Restore my previous settings”** or **«Верни прежние на
 
 ## Shutdown, restart and Wi-Fi off
 
-These actions require a second spoken response in Russian. Wait for Dixie to finish asking about the requested action. For example, after «Перезагрузить деку?» say **«Да, подтверждаю»**. To cancel, say **«Отмена»**. A bare «да», text input or a confirmation included in the original request cannot authorize the action.
+Wait for Dixie to finish asking about the action. Give the full spoken reply in the language of the question. In **Auto**, Gemini Live identifies the language of the current request from your speech and conversation. You can switch languages between requests without changing the panel. If you select a specific reply language, Dixie uses it for confirmations too.
+
+| Language | Example restart question | Say to confirm | Say to cancel |
+| --- | --- | --- | --- |
+| English | Restart the Steam Deck? | Yes, I confirm | Cancel |
+| Українська | Перезавантажити консоль? | Так, підтверджую | Скасувати |
+| Deutsch | Das Steam Deck neu starten? | Ja, ich bestätige | Abbrechen |
+| Español | ¿Reiniciar la consola? | Sí, confirmo | Cancelar |
+| Français | Redémarrer la console ? | Oui, je confirme | Annuler |
+| Polski | Uruchomić ponownie konsolę? | Tak, potwierdzam | Anuluj |
+| Русский | Перезагрузить деку? | Да, подтверждаю | Отмена |
+
+The same reply works for all three actions. The core checks the action and language of the question and the next spoken reply. A bare “yes”, a reply in a different language, a typed message, or confirmation in the original request cannot authorize the action. Changing the reply language cancels a pending request. If Dixie asks in the wrong language, cancel and repeat the command clearly or choose a fixed reply language.
 
 The request expires after 35 seconds. In wake mode, if you hear the low sleep beep, wake Dixie again. In push-to-talk mode, press and hold the button again for the reply. The check uses the recognized words and cannot identify the speaker. If the question or reply is unclear, start a new request.
 
